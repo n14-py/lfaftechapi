@@ -13,7 +13,7 @@ const { isOnceNews } = require('../utils/onceFilter');
 // ⚙️ 1. CONFIGURACIÓN DE LA FLOTA DE BOTS (VIDEO WORKERS PARA SHORTS)
 // ============================================================================
 const SHORT_BOT_URLS = [
-    "http://169.58.190.226:3002" // IP DE TU SERVIDOR EXCLUSIVO DE SHORTS
+    "" // IP DE TU SERVIDOR EXCLUSIVO DE SHORTS
 ];
 
 // Clave para comunicar con los bots (si la usan)
