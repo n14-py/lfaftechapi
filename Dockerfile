@@ -1,5 +1,9 @@
 FROM node:20-alpine
 
+# FFmpeg lo usa solo el módulo Working, para recortar copias de video.
+# El original subido no se modifica.
+RUN apk add --no-cache ffmpeg
+
 # Crear directorio de trabajo
 WORKDIR /app
 

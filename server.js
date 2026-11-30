@@ -64,6 +64,15 @@ const corsOptions = {
 };
 
 app.use(cors(corsOptions));
+
+// Noticias LAT Working vive en su propio prefijo.
+// El parser de esta ruta acepta expedientes largos. El resto de la API
+// sigue con el límite por defecto de express.json() y no cambia de contrato.
+const workingModule = require('./working');
+app.use('/working', express.json({ limit: process.env.WORKING_JSON_LIMIT || '4mb' }));
+app.use('/working', workingModule.router);
+workingModule.boot();
+
 app.use(express.json());
 // Servir la carpeta uploads como estática para que se vean las imágenes de los miembros
 app.use('/uploads', express.static('uploads'));
