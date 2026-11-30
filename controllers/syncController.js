@@ -7,6 +7,7 @@ const Ad = require('../models/ad');
 // Importamos el cliente Gemini Rotativo (asegurate de haber actualizado geminiClient.js)
 const { generateArticleContent, generateVideoScenesJSON, generateSummaryWithGemini } = require('../utils/geminiClient');
 const { isOnceNews } = require('../utils/onceFilter');
+const { VIDEO_POLL_MS, freeBotUrls } = require('../utils/longVideoBots');
 // ============================================================================
 // ⚙️ 1. CONFIGURACIÓN DE LA FLOTA DE BOTS (VIDEO WORKERS) 
 // ============================================================================
@@ -114,19 +115,6 @@ async function _resetStuckVideos(forceAll = false) {
         }
     } catch (e) {
         console.error(`[ZOMBIE CLEANER] Error: ${e.message}`);
-    }
-}
-
-// Despertador de Bots (Ping rápido)
-async function _wakeUpBot(url) {
-    // console.log(`[Ping] Comprobando bot: ${url} ...`);
-    try {
-        await axios.get(url, { timeout: 3000 });
-        return true;
-    } catch (e) {
-        // Si responde 429 es que está vivo pero ocupado, eso cuenta como "despierto"
-        if (e.response && e.response.status === 429) return true;
-        return false;
     }
 }
 
@@ -273,151 +261,376 @@ exports.runNewsAPIFetch = runNewsAPIFetch;
 
 
 // ============================================================================
-// 🤖 6. EL GESTOR DE BOTS (DISPATCHER)
+// 🤖 6. EL GESTOR DE BOTS (DISPATCHER DE VIDEOS LARGOS)
+// Pregunta a los 3 servidores cada 1s. Si uno está ocupado, pasa al siguiente
+// en la misma ronda. Cada servidor libre recibe un video largo en esa vuelta.
+// No espera a que el worker termine de redactar la próxima noticia.
 // ============================================================================
 
-// ============================================================================
-// 🤖 6. EL GESTOR DE BOTS (DISPATCHER)
-// ============================================================================
+let videoDispatcherRunning = false;
+let scenePrepPromise = null;
+const scenePrepIds = new Set();
+const scenePrepCooldownUntil = new Map();
+const sceneSendCooldownUntil = new Map();
+let lastBusyDispatchLog = 0;
+let lastWaitJsonLog = 0;
 
-// Importamos la nueva función arriba del archivo (asegúrate de que esté junto a generateArticleContent)
+function _cooling(map, id) {
+    const until = map.get(id);
+    if (!until) return false;
+    if (Date.now() >= until) {
+        map.delete(id);
+        return false;
+    }
+    return true;
+}
 
+async function _readBotHealth(url) {
+    try {
+        const response = await axios.get(`${url}/health`, {
+            timeout: 2000,
+            validateStatus: () => true
+        });
+        if (!response.data || typeof response.data !== 'object') return null;
+        return response.data;
+    } catch (error) {
+        return null;
+    }
+}
 
-// ============================================================================
-// 6. EL GESTOR DE BOTS (DISPATCHER)
-// ============================================================================
-async function _triggerVideoBotWithRotation(article) {
-    if (isOnceNews(article)) {
-        console.log(`[VideoBot] 🚫 ONCE detectado. No se genera JSON ni se envía a YouTube: ${article.titulo || article.title}`);
-        if (article._id) {
-            await Article.updateOne({ _id: article._id }, { $set: { videoProcessingStatus: 'skipped_once' } });
+async function _freeBotsInRotation() {
+    const healthEntries = await Promise.all(VIDEO_BOT_URLS.map(async (url) => {
+        return [url, await _readBotHealth(url)];
+    }));
+    const healthByUrl = {};
+    for (const [url, health] of healthEntries) healthByUrl[url] = health;
+
+    const round = freeBotUrls(VIDEO_BOT_URLS, currentBotIndex, healthByUrl);
+    currentBotIndex = round.nextIndex;
+    return round.free;
+}
+
+function _payloadForBot(article, scenes) {
+    const raw = JSON.parse(JSON.stringify(scenes || {}));
+    const payload = {
+        ...raw,
+        article_id: article._id,
+        scenes: Array.isArray(raw.scenes) ? raw.scenes : []
+    };
+
+    // El filtro de intros se aplica solo al envío. El JSON guardado no se toca.
+    if (global.includeIntros === false && payload.scenes.length > 0) {
+        const antes = payload.scenes.length;
+        payload.scenes = payload.scenes.filter((escena) => escena.type !== 'intro');
+        if (payload.scenes.length !== antes) {
+            console.log(`[VideoBot] 🚫 Intros desactivadas desde el Admin. Se eliminó la intro de este video.`);
         }
-        return;
     }
+    return payload;
+}
 
-    if (VIDEO_BOT_URLS.length === 0) {
-        console.warn(`[VideoBot] ⚠️ ERROR: No hay URLs de bots configuradas.`);
-        return;
-    }
-
-    // Bloqueo atómico
-    const articleCheck = await Article.findOneAndUpdate(
+async function _markOnceSkipped(article) {
+    console.log(`[VideoBot] 🚫 ONCE detectado. No se genera JSON ni se envía a YouTube: ${article.titulo || article.title}`);
+    if (!article._id) return;
+    await Article.updateOne(
         { _id: article._id, videoProcessingStatus: 'pending' },
-        { $set: { videoProcessingStatus: 'processing' } },
-        { new: true }
+        { $set: { videoProcessingStatus: 'skipped_once' } }
     );
+}
 
-    if (!articleCheck) {
-        console.log(`[VideoBot] 🛑 La noticia ya fue tomada por otro bot. Ignorando duplicado.`);
-        return;
-    }
+async function _storeNewScenes(article) {
+    const id = String(article && article._id || '');
+    if (!id) return null;
+    if (scenePrepIds.has(id)) return null;
+    scenePrepIds.add(id);
 
-    // --- ¡MAGIA DE ESCENAS AQUÍ! ---
-// --- ¡SISTEMA DE CACHÉ DE ESCENAS! ---
-    let payload_escenas;
+    try {
+        if (isOnceNews(article)) {
+            await _markOnceSkipped(article);
+            return null;
+        }
 
-    if (articleCheck.escenasJSON && articleCheck.escenasJSON.scenes) {
-        // SI YA EXISTE, LO RECICLAMOS (Ahorramos Gemini)
-        console.log(`[VideoBot] ♻️ Reutilizando MEGA JSON guardado en caché para: ${articleCheck.titulo}`);
-        payload_escenas = articleCheck.escenasJSON;
-    } else {
-       // SI NO EXISTE, LO CREAMOS Y LO GUARDAMOS
-        console.log(`[VideoBot] 🧠 Construyendo nuevo guion de escenas con IA para: ${articleCheck.titulo}...`);
+        const fresh = await Article.findById(article._id);
+        if (!fresh || fresh.videoProcessingStatus !== 'pending') return null;
+        if (isOnceNews(fresh)) {
+            await _markOnceSkipped(fresh);
+            return null;
+        }
 
-        // ==========================================
-        // SISTEMA DE PUBLICIDAD: ELEGIR ANUNCIO
-        // ==========================================
-        // Buscamos un anuncio activo al azar usando la función $sample de MongoDB
+        if (fresh.escenasJSON && Array.isArray(fresh.escenasJSON.scenes) && fresh.escenasJSON.scenes.length > 0) {
+            console.log(`[VideoBot] ♻️ Reutilizando MEGA JSON guardado en caché para: ${fresh.titulo}`);
+            return fresh.escenasJSON;
+        }
+
+        console.log(`[VideoBot] 🧠 Construyendo nuevo guion de escenas con IA para: ${fresh.titulo}...`);
+
+        // Buscamos un anuncio activo al azar. Los de short no entran en el video largo.
         const anunciosActivos = await Ad.aggregate([
             { $match: { estado: 'activo', tipo: { $ne: 'video_incrustado_short' } } },
             { $sample: { size: 1 } }
         ]);
         const adData = anunciosActivos.length > 0 ? anunciosActivos[0] : null;
-        
         if (adData) {
             console.log(`  [Publicidad] Anuncio seleccionado: ${adData.nombreCampana} (Tipo: ${adData.tipo})`);
         }
 
-        // Llamamos a Gemini pasándole los datos del anuncio
-        payload_escenas = await generateVideoScenesJSON(articleCheck.titulo, articleCheck.articuloGenerado, articleCheck.imagen, articleCheck._id, adData);
-        
-        // --- BLINDAJE ANTI-CENSURA ---
-        if (payload_escenas && payload_escenas.error_fatal === "PROHIBITED_CONTENT") {
+        const payload = await generateVideoScenesJSON(
+            fresh.titulo,
+            fresh.articuloGenerado,
+            fresh.imagen,
+            fresh._id,
+            adData
+        );
+
+        if (payload && payload.error_fatal === 'PROHIBITED_CONTENT') {
             console.error(`[VideoBot] 🗑️ Descartando noticia tóxica/censurada para no atascar el servidor.`);
-            articleCheck.videoProcessingStatus = 'rejected_policy'; // ¡La marcamos como rechazada, NO vuelve a pending!
-            await articleCheck.save();
-            return;
+            await Article.updateOne(
+                { _id: fresh._id, videoProcessingStatus: 'pending' },
+                { $set: { videoProcessingStatus: 'rejected_policy' } }
+            );
+            return null;
         }
 
-        // Si Gemini falla al armar el JSON por otro error temporal, devolvemos el artículo a 'pending'
-        if (!payload_escenas || !payload_escenas.scenes || payload_escenas.scenes.length === 0) {
-            console.error(`[VideoBot] ❌ Falló la generación de escenas JSON. Regresando a pendiente.`);
-            articleCheck.videoProcessingStatus = 'pending';
-            await articleCheck.save();
-            return;
+        if (!payload || !payload.scenes || payload.scenes.length === 0) {
+            console.error(`[VideoBot] ❌ Falló la generación de escenas JSON. Sigue en pendiente.`);
+            scenePrepCooldownUntil.set(id, Date.now() + 30000);
+            return null;
         }
 
-        // GUARDAMOS EL JSON EN LA BASE DE DATOS PARA FUTUROS INTENTOS
-        articleCheck.escenasJSON = payload_escenas;
-        
-        // Vinculamos el anuncio al artículo para las estadísticas y banners
-        if (adData) {
-            articleCheck.adId = adData._id;
-        }
-
-        await articleCheck.save();
+        const update = { escenasJSON: payload };
+        if (adData) update.adId = adData._id;
+        const saved = await Article.findOneAndUpdate(
+            { _id: fresh._id, videoProcessingStatus: 'pending' },
+            { $set: update },
+            { new: true }
+        );
+        if (!saved) return null;
         console.log(`[VideoBot] 💾 MEGA JSON guardado en la base de datos exitosamente.`);
+        return saved.escenasJSON;
+    } finally {
+        scenePrepIds.delete(id);
+    }
+}
+
+async function _kickScenePrep() {
+    if (scenePrepPromise || isQuotaExhausted) return;
+
+    const waiting = await Article.find({
+        videoProcessingStatus: 'pending',
+        telegramPosted: false,
+        'escenasJSON.scenes.0': { $exists: false }
+    }).sort({ createdAt: 1 }).limit(8);
+
+    for (const article of waiting) {
+        if (isOnceNews(article)) await _markOnceSkipped(article);
     }
 
-    // Le inyectamos el ID de la base de datos al JSON para que Python sepa a quién pertenece
-// Le inyectamos el ID de la base de datos al JSON para que Python sepa a qui n pertenece
-        payload_escenas.article_id = articleCheck._id;
+    const next = waiting.find((article) => {
+        return !isOnceNews(article) && !_cooling(scenePrepCooldownUntil, String(article._id));
+    });
+    if (!next) return;
 
-        // --- 🛡️ MAGIA DEL PANEL ADMIN: FILTRO DE INTROS (VIDEOS LARGOS) ---
-        if (global.includeIntros === false && payload_escenas.scenes) {
-            // Filtramos la lista de escenas y quitamos la que sea de tipo "intro"
-            payload_escenas.scenes = payload_escenas.scenes.filter(escena => escena.type !== 'intro');
-            console.log(`[VideoBot] 🚫 Intros desactivadas desde el Admin. Se eliminó la intro de este video.`);
-        }
-        // -------------------------------------------------------------------
-
-        let attempts = 0;
-    let sent = false;
-
-    while (!sent && attempts < 3) {
-        const targetBotUrl = VIDEO_BOT_URLS[currentBotIndex];
-        currentBotIndex = (currentBotIndex + 1) % VIDEO_BOT_URLS.length;
-
+    const id = String(next._id);
+    scenePrepPromise = (async () => {
         try {
-            await _wakeUpBot(targetBotUrl);
-            
-            console.log(`[VideoBot] 🚀 Enviando MEGA JSON de ${payload_escenas.scenes.length} escenas a ${targetBotUrl} (Intento ${attempts+1})...`);
-            
-            // Le mandamos todo el objeto payload_escenas al bot de Python
-            const response = await axios.post(`${targetBotUrl}/generate_video`, payload_escenas, { 
-                headers: { 'x-api-key': VIDEO_BOT_KEY,
-                    'ngrok-skip-browser-warning': 'true'
-                 },
-                timeout: 10000 
-            });
-
-            if (response.status === 200 || response.status === 202) {
-                console.log(`[VideoBot] ✅ Tarea aceptada por ${targetBotUrl}. Renderizado horizontal en curso.`);
-                sent = true;
-            }
+            await _storeNewScenes(next);
         } catch (error) {
-            const status = error.response ? error.response.status : 'RED';
-            console.warn(`[VideoBot] ⚠️ Fallo en ${targetBotUrl} (Status: ${status}). Probando siguiente...`);
-            attempts++;
-            await sleep(1000);
+            console.error(`[VideoBot] ❌ Error preparando JSON: ${error.message}`);
+            scenePrepCooldownUntil.set(id, Date.now() + 30000);
+        }
+    })().finally(() => {
+        scenePrepPromise = null;
+    });
+}
+
+async function _claimPending(article) {
+    const claimed = await Article.findOneAndUpdate(
+        { _id: article._id, videoProcessingStatus: 'pending' },
+        { $set: { videoProcessingStatus: 'processing' } },
+        { new: true }
+    );
+    if (!claimed) {
+        console.log(`[VideoBot] 🛑 La noticia ya fue tomada por otro envío. Ignorando duplicado.`);
+        return null;
+    }
+    return claimed;
+}
+
+async function _releaseClaim(claimed) {
+    try {
+        claimed.videoProcessingStatus = 'pending';
+        await claimed.save();
+    } catch (error) {
+        console.error(`[VideoBot] No pude devolver la noticia a la cola: ${error.message}`);
+    }
+}
+
+async function _postClaimedVideo(claimed, targetBotUrl) {
+    let payload;
+    try {
+        payload = _payloadForBot(claimed, claimed.escenasJSON);
+    } catch (error) {
+        console.error(`[VideoBot] ❌ No pude armar el JSON para ${claimed.titulo}: ${error.message}`);
+        await _releaseClaim(claimed);
+        return false;
+    }
+
+    if (!payload.scenes || payload.scenes.length === 0) {
+        console.error(`[VideoBot] ❌ JSON sin escenas para ${claimed.titulo}. Vuelve a la cola.`);
+        sceneSendCooldownUntil.set(String(claimed._id), Date.now() + 60000);
+        await _releaseClaim(claimed);
+        return false;
+    }
+
+    try {
+        console.log(`[VideoBot] 🚀 Enviando MEGA JSON de ${payload.scenes.length} escenas a ${targetBotUrl}...`);
+        const response = await axios.post(`${targetBotUrl}/generate_video`, payload, {
+            headers: {
+                'x-api-key': VIDEO_BOT_KEY,
+                'ngrok-skip-browser-warning': 'true'
+            },
+            timeout: 10000
+        });
+
+        if (response.status === 200 || response.status === 202) {
+            console.log(`[VideoBot] ✅ Tarea aceptada por ${targetBotUrl}. Renderizado horizontal en curso.`);
+            return true;
+        }
+        throw new Error(`Status ${response.status}`);
+    } catch (error) {
+        const status = error.response ? error.response.status : 'RED';
+        console.warn(`[VideoBot] ⚠️ ${targetBotUrl} no aceptó la tarea (Status: ${status}). Sigue en cola.`);
+        await _releaseClaim(claimed);
+        return false;
+    }
+}
+
+async function _pollVideoBotsOnce() {
+    if (isQuotaExhausted || VIDEO_BOT_URLS.length === 0) return;
+
+    // El JSON se arma aunque estén ocupados, para mandarlo en el segundo en que uno se libera.
+    await _kickScenePrep();
+
+    const free = await _freeBotsInRotation();
+    if (free.length === 0) {
+        const now = Date.now();
+        if (now - lastBusyDispatchLog > 30000) {
+            const pendingCount = await Article.countDocuments({
+                videoProcessingStatus: 'pending',
+                telegramPosted: false
+            });
+            if (pendingCount > 0) {
+                lastBusyDispatchLog = now;
+                console.log(`[VideoBot] Hay ${pendingCount} videos largos en cola. Los ${VIDEO_BOT_URLS.length} bots están ocupados. Sigo preguntando cada 1s.`);
+            }
+        }
+        return;
+    }
+
+    const ready = await Article.find({
+        videoProcessingStatus: 'pending',
+        telegramPosted: false,
+        'escenasJSON.scenes.0': { $exists: true }
+    }).sort({ createdAt: 1 }).limit(10);
+
+    const queue = [];
+    for (const article of ready) {
+        if (isOnceNews(article)) {
+            await _markOnceSkipped(article);
+            continue;
+        }
+        if (_cooling(sceneSendCooldownUntil, String(article._id))) continue;
+        queue.push(article);
+    }
+
+    if (queue.length === 0) {
+        const now = Date.now();
+        if (now - lastWaitJsonLog > 30000) {
+            const waitingJson = await Article.countDocuments({
+                videoProcessingStatus: 'pending',
+                telegramPosted: false,
+                'escenasJSON.scenes.0': { $exists: false }
+            });
+            if (waitingJson > 0) {
+                lastWaitJsonLog = now;
+                console.log(`[VideoBot] Hay bot libre, pero el próximo JSON de video largo todavía se está armando.`);
+            }
+        }
+        return;
+    }
+
+    const assignments = [];
+    for (const url of free) {
+        while (queue.length > 0) {
+            const candidate = queue.shift();
+            const claimed = await _claimPending(candidate);
+            if (!claimed) continue;
+            assignments.push({ claimed, url });
+            break;
         }
     }
 
-    if (!sent) {
-        console.error(`[VideoBot] ❌ Ningún bot aceptó la tarea. Volviendo a 'pending' para luego.`);
-        articleCheck.videoProcessingStatus = 'pending';
-        await articleCheck.save();
+    await Promise.all(assignments.map(({ claimed, url }) => _postClaimedVideo(claimed, url)));
+}
+
+function _startLongVideoDispatcher() {
+    if (videoDispatcherRunning) return;
+    if (VIDEO_BOT_URLS.length === 0) {
+        console.warn(`[VideoBot] ⚠️ ERROR: No hay URLs de bots configuradas.`);
+        return;
     }
+    videoDispatcherRunning = true;
+    console.log(`[VideoBot] 🟢 Despacho de videos largos: pregunto a los ${VIDEO_BOT_URLS.length} bots cada 1s. Si uno está ocupado, paso al siguiente.`);
+    _runLongVideoDispatcher();
+}
+
+async function _runLongVideoDispatcher() {
+    while (videoDispatcherRunning) {
+        const started = Date.now();
+        try {
+            await _pollVideoBotsOnce();
+        } catch (error) {
+            console.error(`[VideoBot] Error en el despacho: ${error.message}`);
+        }
+        const wait = Math.max(0, VIDEO_POLL_MS - (Date.now() - started));
+        if (wait > 0) await sleep(wait);
+    }
+}
+
+async function _triggerVideoBotWithRotation(article) {
+    if (!article || !article._id) return;
+    if (isQuotaExhausted) return;
+    if (VIDEO_BOT_URLS.length === 0) {
+        console.warn(`[VideoBot] ⚠️ ERROR: No hay URLs de bots configuradas.`);
+        return;
+    }
+    if (isOnceNews(article)) {
+        await _markOnceSkipped(article);
+        return;
+    }
+
+    const scenes = await _storeNewScenes(article);
+    if (!scenes || !scenes.scenes || scenes.scenes.length === 0) return;
+
+    const fresh = await Article.findById(article._id);
+    if (!fresh || fresh.videoProcessingStatus !== 'pending') return;
+
+    const free = await _freeBotsInRotation();
+    if (free.length === 0) {
+        console.log(`[VideoBot] Todos los bots están ocupados. Queda en cola y se reintenta en 1s.`);
+        return;
+    }
+
+    for (const url of free) {
+        const current = await Article.findById(article._id);
+        if (!current || current.videoProcessingStatus !== 'pending') return;
+        const claimed = await _claimPending(current);
+        if (!claimed) return;
+        const accepted = await _postClaimedVideo(claimed, url);
+        if (accepted) return;
+    }
+
+    console.error(`[VideoBot] ❌ Ningún bot aceptó la tarea. Queda en 'pending' y se reintenta en 1s.`);
 }
 
 
@@ -463,10 +676,12 @@ exports.startNewsWorker = async () => {
     
     console.log(`[News Worker] 🟢 INICIANDO WORKER MAESTRO...`);
     
-    // Limpieza inicial al arrancar (por si hubo reinicio forzado)
-    await _resetStuckVideos(true); 
+    // Solo suelta zombies viejos. Un video que un bot está renderizando ahora
+    // sigue en 'processing' hasta que ese bot avisa que terminó.
+    await _resetStuckVideos(false); 
 
     isNewsWorkerRunning = true;
+    _startLongVideoDispatcher();
     _runNewsWorker(); 
 };
 
@@ -496,20 +711,7 @@ async function _runNewsWorker() {
 
             // SI EL BUFFER ESTÁ LLENO, NO GENERAMOS MÁS (Ahorro de Gemini y APIs)
             if (pendingCount >= BUFFER_SIZE_LIMIT) {
-                console.log(`[News Worker] ✋ Buffer lleno. Pausa de generación de texto. Solo despachando...`);
-                
-                // Aún así, intentamos despachar lo que haya pendiente a los bots
-                // (Buscamos una vieja que no se haya enviado)
-                const retryArticle = await Article.findOne({ 
-                    videoProcessingStatus: 'pending',
-                    telegramPosted: false // Usamos este flag como "video completado" en tu lógica original?
-                    // Ajusta según tu lógica, asumo que pending es que le falta video.
-                }).sort({ createdAt: 1 });
-
-                if (retryArticle) {
-                     await _triggerVideoBotWithRotation(retryArticle);
-                }
-
+                console.log(`[News Worker] ✋ Buffer lleno. Pausa de generación de texto. Los videos largos se siguen repartiendo cada 1s.`);
                 await sleep(10 * 1000);
                 continue;
             }
@@ -578,11 +780,9 @@ async function _runNewsWorker() {
                 if (esOnce) {
                     console.log(`[News Worker] 🚫 ONCE: se publica en la web, no se genera JSON ni se envía a YouTube. Pasando a otra noticia.`);
                 } else {
-                    // 5. INTENTO INMEDIATO DE VIDEO
-                    // Intentamos enviarla a un bot ya mismo
+                    // 5. El audio se pide acá. El video largo lo toma el despachador,
+                    // que pregunta a los 3 bots cada 1 segundo.
                     _triggerAudioBot(newArticle);
-
-                    await _triggerVideoBotWithRotation(newArticle);
                 }
                 
             } else {
