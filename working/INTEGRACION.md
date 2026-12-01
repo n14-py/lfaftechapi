@@ -25,13 +25,13 @@ El texto pegado en el expediente es el que se manda. `articuloGenerado` lleva el
 
 ## Escenas de una carga manual
 
-Solo si `prioridadCola` es exactamente 1, el despachador lee los archivos de esa investigación y se los pasa al director de escenas. Cada imagen y cada video subido entra en el JSON: la imagen en `image_url`, el video en `video_url`, con `material_tipo`, `material_uso` (`completo` o `fragmento`, según la descripción), `material_descripcion` y `sin_sonido`. El `type` sigue siendo uno de los que el bot ya renderiza (`body`, `intro`, `pexels`, `mapa`, `ad_video`, `ad_mencion`). Un enlace de YouTube, TikTok o Facebook queda como referencia y no se manda como archivo. El catálogo también viaja en `material_original`.
+Solo si `prioridadCola` es exactamente 1, el despachador lee los archivos de esa investigación y se los pasa al director de escenas. Cada imagen y cada video entra en la escena cuyo relato coincide con su descripción, no amontonado al final ni con una frase repetida. La imagen va en `image_url`. El video va en `video_url`, con `material_uso` `completo` o `fragmento`. Completo, o el botón «Reproducir completo, con su audio», deja `sin_sonido` en falso y el locutor entrega ese registro. El material de apoyo, o el botón de sin sonido, queda en silencio mientras el locutor sigue. El `type` sigue siendo uno de los que el bot ya renderiza. Un enlace de YouTube, TikTok o Facebook queda como referencia. El catálogo viaja en `material_original`.
 
-El bot actual muestra las imágenes y todavía no reproduce `video_url`. El relato ya puede decir que se ve el video completo cuando la descripción lo pide. La reproducción de ese archivo es el paso siguiente, en el bot.
+El bot actual muestra la `image_url` de cada escena y todavía no reproduce `video_url`. El JSON ya dice dónde va cada archivo y si se escucha. La reproducción del video es el paso siguiente, en el bot.
 
 ## Descripción y comentario de YouTube
 
-La bajada y el primer comentario se arman como siempre: la IA redacta el titular, el desarrollo, los hashtags y las preguntas, y el servidor agrega los bloques fijos de la app y de la comunidad. Si el modelo devuelve las reglas del formato, en español o en inglés, esas líneas se descartan. La descripción cae al texto de la noticia y el comentario no publica las instrucciones. Una pregunta concreta alcanza para no dejar el comentario solo con la invitación fija. Esto vale para la carga manual y para la noticia que llega por la API.
+La bajada y el primer comentario se piden en JSON, entre comillas, y el servidor se queda solo con esos campos. El titular, el desarrollo y los hashtags se limpian si el modelo copia una instrucción. El comentario le habla a la audiencia: el conflicto de la noticia y una pregunta en criollo, no una lista de preguntas genéricas. Los bloques fijos de la app y de la comunidad se agregan después. Esto vale para la carga manual y para la noticia que llega por la API.
 
 La imagen que viaja al bot tiene que estar marcada como autorizada, con licencia o con uso condicionado. Un enlace de TikTok, YouTube o Facebook se guarda como referencia y no se descarga.
 

@@ -545,11 +545,11 @@ function sendSheet() {
             <div class="field"><button class="btn" type="submit">Agregar fuente</button></div>
         </form>
         <h3>Imágenes ${req()}</h3>
-        <p class="note">Cada imagen lleva su descripción. Hace falta al menos una para que el sistema actual arme el video.</p>
+        <p class="note">Cada imagen lleva su descripción. El guion la pone en la escena donde el relato llega a lo que esa descripción muestra.</p>
         <div class="row-actions"><label class="btn">Subir imágenes<input id="image-input" type="file" hidden multiple accept="image/jpeg,image/png,image/webp,image/gif"></label></div>
         <div class="cards">${imagenes.map((item) => miniMedia(item)).join('') || '<p class="empty">No hay imágenes.</p>'}</div>
         <h3>Videos ${req()}</h3>
-        <p class="note">Hace falta al menos un video y su descripción. Quitar sonido deja el original intacto y prepara una copia muda.</p>
+        <p class="note">Cada video lleva su descripción: eso le dice al guion en qué momento entra. Si la descripción dice que se reproduce completo o que se escucha, sale con su audio. Si es material de apoyo, acompaña en silencio mientras narra el locutor. Los botones de abajo fuerzan una de las dos.</p>
         <div class="row-actions"><label class="btn">Subir videos<input id="video-input" type="file" hidden multiple accept="video/mp4,video/webm,video/quicktime"></label></div>
         <div class="cards">${videos.map((item) => miniMedia(item)).join('') || '<p class="empty">No hay videos.</p>'}</div>
         <h3>Audios</h3>
@@ -562,12 +562,14 @@ function sendSheet() {
 }
 
 function miniMedia(item) {
-    const mute = item.tipo === 'video' ? `<label class="note"><input data-sin-sonido type="checkbox" ${item.sinSonido ? 'checked' : ''}> Quitar sonido</label>` : '';
+    const mute = item.tipo === 'video' ? `<label class="note"><input data-sin-sonido type="checkbox" ${item.sinSonido ? 'checked' : ''}> Sin sonido, solo de apoyo</label>
+        <label class="note"><input data-completo type="checkbox" ${item.reproducirCompleto ? 'checked' : ''}> Reproducir completo, con su audio</label>` : '';
     return `<article class="card" data-asset="${item._id}">
         <p><strong>${esc(item.nombreOriginal || item.urlExterna || item.tipo)}</strong></p>
-        <label class="field"><span>Descripción ${req()}</span><textarea data-m="descripcion" rows="2">${esc(item.descripcion || '')}</textarea></label>
+        <label class="field"><span>Descripción ${req()}</span><textarea data-m="descripcion" rows="2" placeholder="Qué se ve y en qué momento de la nota va">${esc(item.descripcion || '')}</textarea></label>
         ${mute}
-        ${item.sinSonido ? '<p class="note">Marcado sin sonido.</p>' : ''}
+        ${item.reproducirCompleto ? '<p class="note">Se reproduce completo, con el audio original.</p>' : ''}
+        ${item.sinSonido ? '<p class="note">Marcado sin sonido, como apoyo.</p>' : ''}
     </article>`;
 }
 
@@ -674,7 +676,8 @@ function mediaCard(item, clips) {
             <button class="btn" type="button" data-mark-in>Marcar inicio</button>
             <button class="btn" type="button" data-mark-out>Marcar fin</button>
             <button class="btn" type="button" data-rotate>Girar</button>
-            <label class="note"><input data-mute data-sin-sonido type="checkbox" ${item.sinSonido ? 'checked' : ''}> Quitar sonido</label>
+            <label class="note"><input data-mute data-sin-sonido type="checkbox" ${item.sinSonido ? 'checked' : ''}> Sin sonido, solo de apoyo</label>
+            <label class="note"><input data-completo type="checkbox" ${item.reproducirCompleto ? 'checked' : ''}> Reproducir completo, con su audio</label>
             <button class="btn-primary" type="button" data-render>Guardar versión editada</button>
             <button class="btn" type="button" data-clip>Guardar fragmento</button>
         </div>
@@ -861,7 +864,10 @@ function bindSendSheet() {
     const audio = document.getElementById('audio-input');
     if (audio) audio.onchange = () => uploadFiles([...audio.files]);
     document.querySelectorAll('[data-sin-sonido]').forEach((box) => {
-        box.onchange = () => setSinSonido(box.closest('[data-asset]').dataset.asset, box.checked);
+        box.onchange = () => setUsoVideo(box.closest('[data-asset]').dataset.asset, box.checked ? 'apoyo' : 'auto');
+    });
+    document.querySelectorAll('[data-completo]').forEach((box) => {
+        box.onchange = () => setUsoVideo(box.closest('[data-asset]').dataset.asset, box.checked ? 'completo' : 'auto');
     });
     const send = document.getElementById('send-prod');
     if (send) send.onclick = () => enviarCrudo();
@@ -943,18 +949,28 @@ async function enviarCrudo() {
     sendProduction(false);
 }
 
-async function setSinSonido(assetId, checked) {
+async function setUsoVideo(assetId, modo) {
     const card = document.querySelector(`[data-asset="${assetId}"]`);
     const descripcion = card && card.querySelector('[data-m="descripcion"]');
-    const body = { sinSonido: checked };
+    const apoyo = modo === 'apoyo';
+    const completo = modo === 'completo';
+    const body = { sinSonido: apoyo, reproducirCompleto: completo };
     if (descripcion) body.descripcion = descripcion.value;
     const res = await api(`/archivos/${assetId}`, { method: 'PATCH', body });
     if (!res.ok) return toast(res.data.error, 'bad');
     const item = state.editor.dossier.archivos.find((entry) => String(entry._id) === String(assetId));
-    if (item) item.sinSonido = checked;
+    if (item) {
+        item.sinSonido = apoyo;
+        item.reproducirCompleto = completo;
+    }
+    if (card) {
+        card.querySelectorAll('[data-sin-sonido]').forEach((box) => { box.checked = apoyo; });
+        card.querySelectorAll('[data-completo]').forEach((box) => { box.checked = completo; });
+    }
     const video = document.querySelector(`[data-asset="${assetId}"] video`);
-    if (video) video.muted = checked;
-    if (!checked) return toast('El video conserva el sonido.');
+    if (video) video.muted = apoyo;
+    if (completo) return toast('Se va a reproducir completo, con el audio original.');
+    if (!apoyo) return toast('El guion decide por la descripción.');
     toast('Sin sonido. El archivo original queda igual.');
     if (!item || !item.rutaRelativa || !(item.duracionSeg > 0.4)) return;
     const fin = Math.min(item.duracionSeg - 0.05, 1800);
@@ -1008,7 +1024,9 @@ function bindMedia() {
         if (down) down.onclick = () => moveAsset(card.dataset.asset, 1);
         bindPlayer(card);
         const mute = card.querySelector('[data-sin-sonido]');
-        if (mute) mute.onchange = () => setSinSonido(card.dataset.asset, mute.checked);
+        if (mute) mute.onchange = () => setUsoVideo(card.dataset.asset, mute.checked ? 'apoyo' : 'auto');
+        const completo = card.querySelector('[data-completo]');
+        if (completo) completo.onchange = () => setUsoVideo(card.dataset.asset, completo.checked ? 'completo' : 'auto');
         card.querySelectorAll('[data-del-clip]').forEach((button) => {
             button.onclick = async () => {
                 const res = await api(`/fragmentos/${button.dataset.delClip}`, { method: 'DELETE' });

@@ -79,7 +79,8 @@ async function run() {
     const script = await call('/working/estaticos/app.js');
     assert.strictEqual(script.status, 200);
     assert.strictEqual(script.text.includes('>Enviar<'), true);
-    assert.strictEqual(script.text.includes('Quitar sonido'), true);
+    assert.strictEqual(script.text.includes('Sin sonido, solo de apoyo'), true);
+    assert.strictEqual(script.text.includes('Reproducir completo, con su audio'), true);
     assert.strictEqual(script.text.includes('id="run-ai"'), false);
 
     const denied = await call('/working/api/tablero');

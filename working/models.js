@@ -88,7 +88,8 @@ const assetSchema = new mongoose.Schema({
     derivadoDe: { type: mongoose.Schema.Types.ObjectId, default: null },
     edicion: { type: Object, default: null },
     notaDescarga: { type: String, default: '' },
-    sinSonido: { type: Boolean, default: false }
+    sinSonido: { type: Boolean, default: false },
+    reproducirCompleto: { type: Boolean, default: false }
 }, { timestamps: true });
 
 const clipSchema = new mongoose.Schema({

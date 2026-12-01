@@ -4,7 +4,7 @@ const path = require('path');
 const { Production, Asset } = require('../models');
 const { publicBase, publicPath, storagePath, ensureDirs } = require('../paths');
 const { publishStill } = require('./assets');
-const { usoDesdeDescripcion } = require('../../utils/materialEscenas');
+const { silencioDe } = require('../../utils/materialEscenas');
 
 const EXTENSIONES = new Set(['mp4', 'mov', 'webm', 'mkv', 'm4v', 'mp3', 'm4a', 'wav', 'aac', 'ogg']);
 
@@ -33,7 +33,7 @@ async function publicarArchivo(asset, base) {
 }
 
 async function archivoParaVideo(asset) {
-    if (!asset.sinSonido) return asset;
+    if (!asset || !asset.sinSonido || asset.reproducirCompleto) return asset;
     const copia = await Asset.findOne({
         derivadoDe: asset._id,
         esDerivado: true,
@@ -73,21 +73,22 @@ async function catalogoParaArticulo(articleId, imagen) {
             });
             continue;
         }
+        const ficha = {
+            tipo: asset.tipo,
+            descripcion,
+            sinSonido: Boolean(asset.sinSonido),
+            reproducirCompleto: Boolean(asset.reproducirCompleto),
+            referencia: false
+        };
         let url = '';
         if (asset.tipo === 'imagen') {
             url = await publishStill(asset, null, { permitirAdjunto: true, base, nombreEstable: true });
         } else if (asset.tipo === 'video' || asset.tipo === 'audio') {
-            const fuente = asset.tipo === 'video' ? await archivoParaVideo(asset) : asset;
+            const mudo = asset.tipo === 'video' && silencioDe(ficha);
+            const fuente = mudo ? await archivoParaVideo(Object.assign({}, asset, { sinSonido: true, reproducirCompleto: false })) : asset;
             url = await publicarArchivo(fuente, base);
         }
-        salida.push({
-            tipo: asset.tipo,
-            url,
-            descripcion,
-            uso: usoDesdeDescripcion(descripcion),
-            sinSonido: Boolean(asset.sinSonido),
-            referencia: false
-        });
+        salida.push(Object.assign(ficha, { url }));
     }
     return salida.filter((item) => item.descripcion || item.url);
 }

@@ -177,19 +177,28 @@ async function testPure() {
     assert.strictEqual(sync.includes('esCargaManual(fresh)'), true);
 
     const material = require('../utils/materialEscenas');
-    const { armarDescripcionYComentario, textoNoticiaPublica } = require('../utils/geminiClient');
+    const { armarDescripcionYComentario, textoNoticiaPublica, parsearCopys } = require('../utils/geminiClient');
     assert.strictEqual(material.esCargaManual({ prioridadCola: 1 }), true);
     assert.strictEqual(material.esCargaManual({}), false);
     assert.strictEqual(material.esCargaManual({ prioridadCola: null }), false);
     assert.strictEqual(material.esCargaManual({ prioridadCola: 0 }), false);
     assert.strictEqual(material.usoDesdeDescripcion('video completo de la nota, sin cortar'), 'completo');
+    assert.strictEqual(material.usoDesdeDescripcion('En este video la joven confiesa todo lo que le sucedió'), 'completo');
+    assert.strictEqual(material.usoDesdeDescripcion('material de apoyo del operativo'), 'fragmento');
     assert.strictEqual(material.usoDesdeDescripcion('el momento en que llega el móvil'), 'fragmento');
     assert.strictEqual(material.bloqueMaterial([]), '');
     assert.strictEqual(material.bloqueMaterial(null), '');
-    for (const frase of [material.TEXTO_IMAGEN, material.TEXTO_COMPLETO, material.TEXTO_FRAGMENTO]) {
+    const relatoJoven = material.relatoMaterial({ tipo: 'imagen', descripcion: 'Acá se ve a la joven que declaró ante la fiscalía' });
+    const relatoCarcel = material.relatoMaterial({ tipo: 'imagen', descripcion: 'La imagen es del acusado cuando ya está siendo llevado a la cárcel' });
+    const relatoVideo = material.relatoMaterial({ tipo: 'video', descripcion: 'En este video la joven confiesa todo lo que le sucedió' });
+    for (const frase of [relatoJoven, relatoCarcel, relatoVideo]) {
         const palabras = frase.split(/\s+/).filter(Boolean).length;
         assert.ok(palabras >= 19 && palabras <= 24, frase);
+        assert.strictEqual(/lugar de los hechos|material original de la cobertura/.test(frase), false);
     }
+    assert.notStrictEqual(relatoJoven, relatoCarcel);
+    assert.ok(relatoJoven.toLowerCase().includes('joven'));
+    assert.ok(relatoVideo.toLowerCase().includes('confiesa') || relatoVideo.toLowerCase().includes('audio'));
 
     const noticia = 'El ministro confirmó que la ruta sigue cerrada en Encarnación después del temporal. Los vecinos esperan el informe oficial.';
     const conApéndice = `${noticia}\n\nFuentes\n1. Diario de prueba.\n\nImágenes\n1. Foto del puente.\n\nVideos\n1. Video completo de la nota.`;
@@ -272,6 +281,22 @@ async function testPure() {
         debate: '¿Hasta cuándo va a mantener el ministerio la ruta cerrada en Encarnación?'
     });
     assert.ok(unaPregunta.comentario.includes('¿Hasta cuándo va a mantener el ministerio'));
+    const criollo = 'Creés que el ministerio tendría que decir hoy cuándo se reabre la ruta de Encarnación? Para vos, ¿quién tiene que responderles a los vecinos?';
+    const comentarioCriollo = armarDescripcionYComentario({
+        titulo: 'Ruta cerrada en Encarnación',
+        textoReal: noticia,
+        titular: 'Ruta cortada en Encarnación tras el temporal',
+        desarrollo: desarrolloValido,
+        hashtags: ['#Encarnacion'],
+        debate: criollo
+    });
+    assert.ok(comentarioCriollo.comentario.includes('Para vos, ¿quién tiene que responderles'));
+    const pensado = `Primero voy a pensar el texto y después lo encierro.\n{"titular":"Ruta cortada en Encarnación","desarrollo":${JSON.stringify(desarrolloValido)},"hashtags":["#Encarnacion"],"debate":${JSON.stringify(criollo)}}`;
+    const limpio = parsearCopys(pensado);
+    assert.strictEqual(limpio.titular, 'Ruta cortada en Encarnación');
+    assert.ok(limpio.desarrollo.includes('ministro de Obras'));
+    assert.strictEqual(limpio.desarrollo.includes('voy a pensar'), false);
+    assert.ok(limpio.debate.includes('Para vos'));
 
     const guion = material.integrarMaterial({
         scenes: [{ type: 'body', image_url: 'https://api.noticias.lat/portada.jpg', text: 'El relato de la noticia sigue con la imagen principal mientras se prepara el material.' }]
@@ -284,7 +309,7 @@ async function testPure() {
     const video = guion.scenes.find((escena) => escena.video_url && escena.video_url.endsWith('.mp4'));
     assert.ok(video);
     assert.strictEqual(video.type, 'body');
-    assert.strictEqual(video.image_url, 'https://api.noticias.lat/portada.jpg');
+    assert.ok(video.image_url && !String(video.image_url).endsWith('.mp4'));
     assert.strictEqual(video.material_uso, 'completo');
     assert.strictEqual(video.sin_sonido, true);
     assert.ok(video.text.toLowerCase().includes('video completo'));
@@ -302,6 +327,34 @@ async function testPure() {
     assert.strictEqual(raro.scenes[0].image_url, 'https://api.noticias.lat/portada.jpg');
     assert.strictEqual(raro.scenes[0].video_url.endsWith('.mp4'), true);
     assert.strictEqual(raro.scenes[0].material_uso, 'fragmento');
+    assert.strictEqual(raro.scenes[0].sin_sonido, true);
+
+    const colocado = material.integrarMaterial({
+        scenes: [
+            { type: 'intro', text: 'Una audiencia definió el traslado del acusado esta mañana.', layout_category: 'sin_presentador', voice: 'hombre_1', bgm_mood: 'urgencia', sfx_type: 'impactos' },
+            { type: 'body', image_url: 'https://api.noticias.lat/portada.jpg', text: 'La joven declaró ante la fiscalía y contó lo que ocurrió esa noche en la casa de su barrio.', voice: 'mujer_1', bgm_mood: 'analisis', sfx_type: 'transiciones', layout_category: 'mujer' },
+            { type: 'body', image_url: 'https://api.noticias.lat/portada.jpg', text: 'El acusado ya está siendo trasladado a la cárcel después de la audiencia de esta mañana.', voice: 'hombre_1', bgm_mood: 'tension', sfx_type: 'alertas', layout_category: 'hombre' }
+        ]
+    }, [
+        { tipo: 'imagen', url: 'https://api.noticias.lat/uploads/working-public/joven.jpg', descripcion: 'Acá se ve a la joven que declaró ante la fiscalía' },
+        { tipo: 'imagen', url: 'https://api.noticias.lat/uploads/working-public/carcel.jpg', descripcion: 'La imagen es del acusado cuando ya está siendo llevado a la cárcel' },
+        { tipo: 'video', url: 'https://api.noticias.lat/uploads/working-public/confesion.mp4', descripcion: 'En este video la joven confiesa todo lo que le sucedió' }
+    ], 'https://api.noticias.lat/portada.jpg');
+    const escenaJoven = colocado.scenes.find((escena) => String(escena.image_url || '').endsWith('joven.jpg') || String(escena.text || '').toLowerCase().includes('joven'));
+    const escenaCarcel = colocado.scenes.find((escena) => String(escena.image_url || '').endsWith('carcel.jpg'));
+    const confesion = colocado.scenes.find((escena) => String(escena.video_url || '').endsWith('confesion.mp4'));
+    assert.ok(escenaJoven);
+    assert.ok(escenaCarcel);
+    assert.ok(confesion);
+    assert.strictEqual(confesion.material_uso, 'completo');
+    assert.strictEqual(confesion.sin_sonido, false);
+    assert.strictEqual(confesion.type, 'body');
+    assert.ok(confesion.image_url && !confesion.image_url.endsWith('.mp4'));
+    assert.ok(colocado.scenes.indexOf(escenaCarcel) > 0);
+    assert.ok(colocado.scenes.indexOf(confesion) < colocado.scenes.length - 1 || colocado.scenes.indexOf(escenaCarcel) > colocado.scenes.indexOf(confesion) || String(confesion.text).toLowerCase().includes('confiesa') || String(confesion.text).toLowerCase().includes('joven'));
+    const textos = colocado.scenes.map((escena) => escena.text);
+    assert.strictEqual(new Set(textos).size, textos.length);
+    assert.strictEqual(textos.some((texto) => /lugar de los hechos/.test(texto)), false);
 }
 
 async function testFfmpeg() {
