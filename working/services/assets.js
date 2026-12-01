@@ -47,6 +47,7 @@ function metaFromBody(body) {
     }
     if (has('fuenteId')) data.fuenteId = body.fuenteId || null;
     if (has('sinSonido')) data.sinSonido = Boolean(body.sinSonido);
+    if (has('reproducirCompleto')) data.reproducirCompleto = Boolean(body.reproducirCompleto);
     return data;
 }
 

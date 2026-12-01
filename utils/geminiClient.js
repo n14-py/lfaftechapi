@@ -454,6 +454,9 @@ function esInstruccionDeFormato(texto) {
         "3-5 short paragraph",
         "3 y 5 párrafos",
         "3 y 5 parrafos",
+        "3 a 5 párrafos",
+        "3 a 5 parrafos",
+        "hasta 90 caracteres",
         "700 and 1400",
         "700 y 1400 caracter",
         "no bullets",
@@ -513,6 +516,7 @@ function debateValido(texto, titulo) {
         if (esInstruccionDeFormato(linea)) return false;
         if (/Devolvé únicamente|Prohibido:/i.test(linea)) return false;
         if (/qu[eé] lectura hac[eé]s de lo que ocurri[oó]/i.test(linea)) return false;
+        if (/asesino se quiso vengar/i.test(linea)) return false;
         if (/^¿?\s*qu[eé] opin[aá]s\s*\??$/i.test(linea)) return false;
         if (tituloNorm.length > 20 && linea.replace(/\s+/g, " ").toLowerCase() === tituloNorm) return false;
         return true;
@@ -704,7 +708,28 @@ function armarDescripcionYComentario(piezas) {
     };
 }
 
+function camposDesdeJson(data) {
+    const tags = data.hashtags || data.etiquetas || [];
+    const desarrollo = Array.isArray(data.desarrollo)
+        ? data.desarrollo.filter(Boolean).join("\n\n")
+        : (data.desarrollo || data.desarrollo_periodistico || "");
+    return {
+        titular: data.titular || "",
+        desarrollo,
+        hashtags: Array.isArray(tags) || typeof tags === "string" ? tags : [],
+        debate: [data.debate, data.comentario, data.pregunta, data.pregunta_complementaria].filter(Boolean).join("\n\n")
+    };
+}
+
 function parsearCopys(raw) {
+    try {
+        const data = extraerJson(raw);
+        const campos = camposDesdeJson(data);
+        if (campos.titular || campos.desarrollo || campos.debate) return campos;
+    } catch (error) {
+        // Si no hay JSON, se prueban las secciones viejas.
+    }
+
     const titular = extraerSeccion(raw, "TITULAR", "DESARROLLO");
     const desarrollo = extraerSeccion(raw, "DESARROLLO", "HASHTAGS");
     const hashtags = extraerSeccion(raw, "HASHTAGS", "DEBATE");
@@ -712,19 +737,7 @@ function parsearCopys(raw) {
     if (desarrollo || debate || titular) {
         return { titular, desarrollo, hashtags, debate };
     }
-
-    try {
-        const data = extraerJson(raw);
-        const tags = data.hashtags || data.etiquetas || [];
-        return {
-            titular: data.titular || "",
-            desarrollo: data.desarrollo || data.desarrollo_periodistico || "",
-            hashtags: Array.isArray(tags) || typeof tags === "string" ? tags : [],
-            debate: [data.debate, data.pregunta, data.pregunta_complementaria].filter(Boolean).join("\n\n")
-        };
-    } catch (error) {
-        return { titular: "", desarrollo: "", hashtags: [], debate: "" };
-    }
+    return { titular: "", desarrollo: "", hashtags: [], debate: "" };
 }
 
 function promptCopys(tituloSeguro, contexto) {
@@ -746,23 +759,13 @@ REGLAS:
 - Español claro, con los nombres, instituciones, lugares y el acontecimiento escritos de forma natural.
 - No copies estas reglas ni las traduzcas. Si una sección repite el formato, se descarta y se publica el texto de la noticia.
 
-EL DEBATE TIENE QUE SALIR DE HABER LEÍDO LA NOTICIA.
-- Abrí con una frase corta que nombre el conflicto real que el texto deja abierto. No des un veredicto.
-- Después escribí dos o tres preguntas concretas. Cada una tiene que mencionar un nombre, una institución, un lugar o un hecho que esté en la noticia.
-- Las preguntas tienen que permitir respuestas distintas. La gente tiene que poder no estar de acuerdo.
-- Prohibido citar el título. Prohibido "¿Qué lectura hacés de lo que ocurrió en «título»?". Prohibido "¿Qué opinás?" sin contexto.
-- Ejemplo del TIPO de pregunta, de otra noticia, no lo copies: "¿Hasta qué punto deben ser transparentes los funcionarios con su formación, sus contratos y su gestión? ¿Las investigaciones periodísticas alcanzan para exigir respuestas o hacen falta controles más rigurosos?"
+EL DEBATE:
+Es el primer comentario, como si le hablaras a la gente que está mirando. No es una encuesta ni una lista de preguntas. En una o dos frases nombrá el conflicto que la noticia deja abierto, con los nombres y los hechos que sí están, y después preguntá quién tiene la razón o qué harían ellos. Puede ser más largo si la noticia tiene más de un costado. No des un veredicto.
+Prohibido citar el título. Prohibido "qué opinás" pelado. Prohibido copiar el ejemplo.
+Ejemplo del TONO, de otra noticia, no lo copies y no lo uses si no es esta historia: "Creés que el asesino se quiso vengar porque su ex pareja le engañó? Para vos, ¿quién tiene la culpa en esta historia?"
 
-Devolvé únicamente estas secciones, sin markdown:
-[TITULAR]
-Una sola línea, máximo 90 caracteres, específica de esta noticia.
-[DESARROLLO]
-Entre 3 y 5 párrafos cortos separados por una línea en blanco. Qué pasó, quiénes, dónde, cuándo, por qué importa, contexto y consecuencias solo si figuran. Entre 700 y 1400 caracteres. Sin viñetas ni hashtags.
-[HASHTAGS]
-Entre 6 y 10 hashtags en una sola línea, sin repetir. El primero es #NoticiasLAT. El resto nombra el país, los protagonistas, las instituciones o el acontecimiento. Nada irrelevante.
-[DEBATE]
-La frase y las preguntas del debate.
-[FIN]`;
+Devolvé únicamente este JSON, sin markdown y sin texto antes ni después. Completá los valores con el texto final, entre comillas. No copies estas instrucciones adentro de los campos.
+{"titular":"","desarrollo":"","hashtags":[],"debate":""}`;
 }
 
 function promptDebate(tituloSeguro, contexto) {
@@ -774,14 +777,8 @@ NOTICIA:
 ${contexto}
 """
 
-Devolvé solo el debate, sin markdown y sin hablar de la app ni de miembros. No copies estas instrucciones. Cada pregunta tiene que salir de la noticia:
-una frase con el conflicto que sí está en el texto, sin veredicto y sin inventar datos.
-
-¿Pregunta concreta con un nombre, institución o hecho de la noticia?
-¿Segunda pregunta, distinta, para que dos personas puedan responder distinto?
-¿Tercera pregunta solo si abre otro ángulo real?
-
-Prohibido: repetir el título, "qué lectura hacés de lo que ocurrió" y "qué opinás" pelado.`;
+Devolvé únicamente este JSON, sin markdown y sin texto alrededor: {"debate":""}
+El debate le habla a la audiencia: una o dos frases con el conflicto real y después una pregunta en criollo, con un nombre o un hecho de la noticia. Puede ser un poco largo. No des un veredicto. No cites el título. No escribas "qué opinás" pelado ni "qué lectura hacés". No copies instrucciones.`;
 }
 
 async function construirTextosYoutube(titulo, textoLargo, _articleId, opciones = {}) {
@@ -812,8 +809,13 @@ async function construirTextosYoutube(titulo, textoLargo, _articleId, opciones =
     if (!debateValido(piezas.debate, titulo)) {
         try {
             const rawDebate = await generateContentWithRetry(promptDebate(tituloSeguro, contexto));
-            const marcado = extraerSeccion(rawDebate, "DEBATE", "FIN");
-            piezas.debate = marcado || String(rawDebate || "").replace(/```/g, "").trim();
+            try {
+                const data = extraerJson(rawDebate);
+                piezas.debate = data.debate || data.comentario || "";
+            } catch (parseError) {
+                const marcado = extraerSeccion(rawDebate, "DEBATE", "FIN");
+                piezas.debate = marcado || String(rawDebate || "").replace(/```/g, "").trim();
+            }
         } catch (error) {
             console.warn(`  [YouTube Copy] No se pudo abrir el debate (${error.message}).`);
             piezas.debate = "";
@@ -827,12 +829,14 @@ async function construirTextosYoutube(titulo, textoLargo, _articleId, opciones =
 
 exports.armarDescripcionYComentario = armarDescripcionYComentario;
 exports.textoNoticiaPublica = textoNoticiaPublica;
+exports.parsearCopys = parsearCopys;
 
 // ============================================================================
 // CREADOR DE ESCENAS PARA VIDEOS HORIZONTALES LARGOS (DIRECTOR DE TV ESTRICTO)
 // ============================================================================
 exports.generateVideoScenesJSON = async (titulo, textoLargo, imagenPrincipal, articleId, adData = null, material = null) => {
-    const contexto = textoLargo.substring(0, 8000);
+    const manual = Array.isArray(material) && material.length > 0;
+    const contexto = String(textoLargo || "").substring(0, manual ? 14000 : 8000);
 
     // ==========================================
     // LÓGICA DE INYECCIÓN DE PUBLICIDAD PARA GEMINI
@@ -958,7 +962,14 @@ let adPrompt = "";
     }`;
 
     const extraMaterial = bloqueMaterial(material);
-    const promptFinal = extraMaterial ? `${prompt}\n${extraMaterial}` : prompt;
+    let promptFinal = prompt;
+    if (extraMaterial) {
+        promptFinal = prompt.replace(
+            '3. Si la escena es "type": "body", NO incluyas "termino_busqueda", pero SÍ debes incluir "image_url" con la Imagen Principal.',
+            '3. Si la escena es "type": "body", NO incluyas "termino_busqueda". "image_url" es la imagen del material que coincide con lo que el locutor dice en ESA escena. Prohibido usar la misma imagen en todas las escenas cuando hay varias. Prohibido dejar las imágenes para el final. La Imagen Principal solo cubre la escena que no tiene una foto propia.'
+        );
+        promptFinal = `${promptFinal}\n${extraMaterial}`;
+    }
 
     try {
         console.log(`  [Gemini Director] Convirtiendo texto largo a JSON de escenas estricto (Con soporte de Anuncios)...`);
