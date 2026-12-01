@@ -23,6 +23,12 @@ async function run() {
     const mongoose = require('mongoose');
     await mongoose.connect(mongo.uri);
     const working = require('../working');
+    const { setRedactorForTests } = require('../working/services/production');
+    setRedactorForTests(async ({ titulo, cuerpo }) => ({
+        titulo: `Versión de Noticias LAT: ${titulo}`,
+        cuerpo: `La redacción de Noticias LAT cuenta el caso.\n\n${cuerpo}\n\nFuentes\n1. No debe publicarse.\n\nImágenes\n1. No debe publicarse.\n\nVideos\n1. No debe publicarse.`,
+        resumen: 'Resumen de la versión publicada.'
+    }));
     const { setGeneratorForTests } = require('../working/services/ai');
     const Article = require('../models/article');
     setGeneratorForTests(async () => JSON.stringify({
@@ -203,10 +209,16 @@ async function run() {
     assert.strictEqual(article.sitio, 'noticias.lat');
     assert.strictEqual(article.categoria, 'general');
     assert.strictEqual(article.pais, 'py');
-    assert.strictEqual(article.titulo, 'Puente cortado en Asunción');
+    assert.strictEqual(article.titulo, 'Versión de Noticias LAT: Puente cortado en Asunción');
     assert.strictEqual(article.prioridadCola, 1);
+    assert.strictEqual(article.articuloGenerado.includes('La redacción de Noticias LAT cuenta el caso.'), true);
     assert.strictEqual(article.articuloGenerado.includes(pasted), true);
-    assert.strictEqual(article.articuloGenerado.includes('Diario de prueba'), true);
+    assert.strictEqual(article.articuloGenerado.includes('Diario de prueba'), false);
+    assert.strictEqual(article.articuloGenerado.includes('Imágenes'), false);
+    assert.strictEqual(article.articuloGenerado.includes('Videos'), false);
+    assert.strictEqual(article.articuloGenerado.includes('Toma del corte'), false);
+    assert.strictEqual(article.descripcion.includes('Diario de prueba'), false);
+    assert.strictEqual(article.aiSummary, 'Resumen de la versión publicada.');
     assert.strictEqual(article.articuloGenerado.trim().startsWith('{'), false);
     const { catalogoParaArticulo } = require('../working/services/materialEscenas');
     const { integrarMaterial } = require('../utils/materialEscenas');
