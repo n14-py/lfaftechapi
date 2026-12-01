@@ -48,7 +48,10 @@ const ArticleSchema = new mongoose.Schema({
 
     fuente: String,
     enlaceOriginal: { type: String, unique: true }, // 'unique:true' evita duplicados
-    fecha: { type: Date, default: Date.now }
+    fecha: { type: Date, default: Date.now },
+    // Solo lo escribe Noticias LAT Working. 1 = carga manual y sale primera.
+    // Las noticias de la API no traen este campo y siguen en el orden de siempre.
+    prioridadCola: { type: Number }
 }, { timestamps: true });
 
 

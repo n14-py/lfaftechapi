@@ -419,7 +419,7 @@ async function _kickScenePrep() {
         videoProcessingStatus: 'pending',
         telegramPosted: false,
         'escenasJSON.scenes.0': { $exists: false }
-    }).sort({ createdAt: 1 }).limit(8);
+    }).sort({ prioridadCola: -1, createdAt: 1 }).limit(8);
 
     for (const article of waiting) {
         if (isOnceNews(article)) await _markOnceSkipped(article);
@@ -531,7 +531,7 @@ async function _pollVideoBotsOnce() {
         videoProcessingStatus: 'pending',
         telegramPosted: false,
         'escenasJSON.scenes.0': { $exists: true }
-    }).sort({ createdAt: 1 }).limit(10);
+    }).sort({ prioridadCola: -1, createdAt: 1 }).limit(10);
 
     const queue = [];
     for (const article of ready) {

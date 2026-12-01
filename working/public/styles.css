@@ -147,6 +147,7 @@ tr:hover td { background: #171a20; }
 .field { display: grid; gap: 6px; }
 .field.wide { grid-column: 1 / -1; }
 .field span { color: var(--faint); font-size: 12px; letter-spacing: 0.04em; }
+.req { color: var(--brass-2); font-style: normal; }
 .manuscript { min-height: 460px; resize: vertical; line-height: 1.6; font-family: var(--serif); font-size: 18px; }
 .savebar {
     position: static; display: flex; gap: 10px; align-items: center; flex-wrap: wrap; flex: none;

@@ -7,11 +7,14 @@ const { notify } = require('./notify');
 const { publishStill } = require('./assets');
 const {
     camposArticulo,
+    noticiaCruda,
+    listoParaEnviar,
     revisarFiltroOnce,
     mapArticleStatus,
     excerpt,
     hashText,
-    nombreEstado
+    nombreEstado,
+    prioridadOrden
 } = require('../domain');
 
 const EN_CURSO = new Set(['preparando', 'enviada', 'en_cola', 'procesando']);
@@ -21,29 +24,27 @@ async function chooseImage(archivos, req) {
         .filter((item) => item.tipo === 'imagen' && !item.eliminadoEn)
         .sort((a, b) => (a.orden || 0) - (b.orden || 0));
     for (const asset of ordered) {
-        const url = await publishStill(asset, req);
+        const url = await publishStill(asset, req, { permitirAdjunto: true });
         if (url) return url;
     }
     return '';
 }
 
-function chooseText(investigation, ia) {
-    const resultado = ia && ia.resultado;
-    if (resultado && resultado.noticiaOriginal && resultado.noticiaOriginal.trim().length >= 80) {
-        return {
-            cuerpo: resultado.noticiaOriginal.trim(),
-            titulo: resultado.tituloPropuesto || investigation.titulo,
-            resumen: resultado.resumen || '',
-            instrucciones: resultado.instruccionesProduccion || '',
-            origen: 'ia'
-        };
-    }
+function chooseText(investigation, dossier) {
+    const fuentes = (dossier && dossier.fuentes) || [];
+    const principal = fuentes.find((item) => item.marca === 'principal' && item.medio)
+        || fuentes.find((item) => item.medio && item.marca !== 'descartada');
     return {
-        cuerpo: (investigation.textoRecopilado || '').trim(),
+        cuerpo: noticiaCruda({
+            investigacion: investigation,
+            fuentes,
+            archivos: dossier && dossier.archivos
+        }),
         titulo: investigation.titulo,
         resumen: excerpt(investigation.textoRecopilado, 280),
         instrucciones: '',
-        origen: 'expediente'
+        origen: 'crudo',
+        fuente: principal && principal.medio ? principal.medio : 'Noticias LAT Working'
     };
 }
 
@@ -79,7 +80,11 @@ async function sendToProduction(investigationKey, body, actor, ip, req) {
     }
     const dossier = await loadDossier(investigation);
     const ia = dossier.ia;
-    const texto = chooseText(investigation, ia);
+    const faltan = listoParaEnviar(dossier);
+    if (faltan.length) {
+        throw new HttpError(400, `Antes de enviar falta ${faltan.join(', ')}.`, 'INCOMPLETA');
+    }
+    const texto = chooseText(investigation, dossier);
     if (!texto.cuerpo || texto.cuerpo.length < 80) {
         throw new HttpError(400, 'Falta texto suficiente para enviar a producción.', 'TEXTO');
     }
@@ -152,11 +157,13 @@ async function sendToProduction(investigationKey, body, actor, ip, req) {
             categoria: article.categoria,
             pais: article.pais,
             origenTexto: texto.origen,
-            nota: 'El artículo quedó en el circuito actual. El despachador de videos lo toma sin cambiar el contrato del bot.'
+            nota: 'Entró la noticia cruda, con prioridad máxima. El despachador actual arma las escenas y el video. Working no pidió otro JSON.'
         };
         production.ultimoEstadoNotificado = mapped.estado;
         await production.save();
         investigation.estado = mapped.estado;
+        investigation.prioridad = 'urgente';
+        investigation.prioridadOrden = prioridadOrden('urgente');
         investigation.actualizadoPor = actor.sub;
         await investigation.save();
         await notify({

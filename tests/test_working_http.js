@@ -78,7 +78,9 @@ async function run() {
     assert.strictEqual(page.text.includes('Noticias LAT Working'), true);
     const script = await call('/working/estaticos/app.js');
     assert.strictEqual(script.status, 200);
-    assert.strictEqual(script.text.includes('Analizar expediente'), true);
+    assert.strictEqual(script.text.includes('>Enviar<'), true);
+    assert.strictEqual(script.text.includes('Quitar sonido'), true);
+    assert.strictEqual(script.text.includes('id="run-ai"'), false);
 
     const denied = await call('/working/api/tablero');
     assert.strictEqual(denied.status, 401);
@@ -191,6 +193,8 @@ async function run() {
     assert.ok(packageRes.data.imagenes.length >= 1);
     assert.ok(packageRes.data.videos.length >= 2);
 
+    const described = await call(`/working/api/archivos/${videoId}`, { method: 'PATCH', body: { descripcion: 'Toma del corte de tránsito' } });
+    assert.strictEqual(described.status, 200);
     const sent = await call(`/working/api/investigaciones/${id}/produccion`, { method: 'POST', body: {} });
     assert.strictEqual(sent.status, 201, JSON.stringify(sent.data));
     assert.ok(sent.data.articleId);
@@ -199,7 +203,25 @@ async function run() {
     assert.strictEqual(article.sitio, 'noticias.lat');
     assert.strictEqual(article.categoria, 'general');
     assert.strictEqual(article.pais, 'py');
-    assert.strictEqual(article.articuloGenerado.includes('puente de prueba'), true);
+    assert.strictEqual(article.titulo, 'Puente cortado en Asunción');
+    assert.strictEqual(article.prioridadCola, 1);
+    assert.strictEqual(article.articuloGenerado.includes(pasted), true);
+    assert.strictEqual(article.articuloGenerado.includes('Diario de prueba'), true);
+    assert.strictEqual(article.articuloGenerado.trim().startsWith('{'), false);
+    const apiArticle = await Article.create({
+        titulo: 'Noticia de la API',
+        descripcion: 'Llegó por la API y no debe pasar adelante de la carga manual.',
+        imagen: 'https://example.com/api.jpg',
+        sitio: 'noticias.lat',
+        categoria: 'general',
+        articuloGenerado: 'Texto de una noticia automática que ya estaba en la cola.',
+        enlaceOriginal: 'https://example.com/api-vieja',
+        telegramPosted: false,
+        videoProcessingStatus: 'pending'
+    });
+    await Article.updateOne({ _id: apiArticle._id }, { $set: { createdAt: new Date('2020-01-01T00:00:00.000Z') } });
+    const ordered = await Article.find({ videoProcessingStatus: 'pending', telegramPosted: false }).sort({ prioridadCola: -1, createdAt: 1 }).lean();
+    assert.strictEqual(String(ordered[0]._id), String(article._id));
     const duplicate = await call(`/working/api/investigaciones/${id}/produccion`, { method: 'POST', body: {} });
     assert.strictEqual(duplicate.status, 409);
 
