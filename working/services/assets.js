@@ -341,10 +341,17 @@ async function publishStill(asset, req, options) {
     if (!asset.rutaRelativa) return '';
     const source = storagePath(asset.rutaRelativa);
     if (!source || !fs.existsSync(source)) return '';
-    const filename = `${crypto.randomBytes(16).toString('hex')}.jpg`;
+    const estable = Boolean(options && options.nombreEstable && asset.sha256);
+    const filename = estable
+        ? `${String(asset.sha256).replace(/[^a-f0-9]/gi, '').slice(0, 40)}.jpg`
+        : `${crypto.randomBytes(16).toString('hex')}.jpg`;
     const target = publicPath(filename);
-    await sharp(source).rotate().resize(1280, 1280, { fit: 'inside', withoutEnlargement: true }).jpeg({ quality: 82 }).toFile(target);
-    const base = publicBase(req);
+    if (!(estable && fs.existsSync(target))) {
+        await sharp(source).rotate().resize(1280, 1280, { fit: 'inside', withoutEnlargement: true }).jpeg({ quality: 82 }).toFile(target);
+    }
+    const base = options && typeof options.base === 'string'
+        ? options.base.replace(/\/$/, '')
+        : publicBase(req);
     if (!base) return '';
     return `${base}/uploads/working-public/${filename}`;
 }

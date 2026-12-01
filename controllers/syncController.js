@@ -7,6 +7,7 @@ const Ad = require('../models/ad');
 // Importamos el cliente Gemini Rotativo (asegurate de haber actualizado geminiClient.js)
 const { generateArticleContent, generateVideoScenesJSON, generateSummaryWithGemini } = require('../utils/geminiClient');
 const { isOnceNews } = require('../utils/onceFilter');
+const { esCargaManual } = require('../utils/materialEscenas');
 const { VIDEO_POLL_MS, freeBotUrls } = require('../utils/longVideoBots');
 // ============================================================================
 // ⚙️ 1. CONFIGURACIÓN DE LA FLOTA DE BOTS (VIDEO WORKERS) 
@@ -374,12 +375,25 @@ async function _storeNewScenes(article) {
             console.log(`  [Publicidad] Anuncio seleccionado: ${adData.nombreCampana} (Tipo: ${adData.tipo})`);
         }
 
+        // Solo la carga manual trae imágenes y videos propios. La noticia de la API sigue igual.
+        let material = [];
+        if (esCargaManual(fresh)) {
+            try {
+                const { catalogoParaArticulo } = require('../working/services/materialEscenas');
+                material = await catalogoParaArticulo(fresh._id, fresh.imagen);
+            } catch (error) {
+                console.error(`[VideoBot] No pude leer el material de la carga manual: ${error.message}`);
+                material = [];
+            }
+        }
+
         const payload = await generateVideoScenesJSON(
             fresh.titulo,
             fresh.articuloGenerado,
             fresh.imagen,
             fresh._id,
-            adData
+            adData,
+            material
         );
 
         if (payload && payload.error_fatal === 'PROHIBITED_CONTENT') {
