@@ -5,6 +5,7 @@ const { findInvestigation, loadDossier } = require('./dossier');
 const { record } = require('./audit');
 const { notify } = require('./notify');
 const { publishStill } = require('./assets');
+const { generateArticleContent, generateSummaryWithGemini, textoNoticiaPublica } = require('../../utils/geminiClient');
 const {
     camposArticulo,
     noticiaCruda,
@@ -16,6 +17,43 @@ const {
     nombreEstado,
     prioridadOrden
 } = require('../domain');
+
+let redactorDePrueba = null;
+
+function setRedactorForTests(fn) {
+    redactorDePrueba = fn;
+}
+
+async function redactarPublicacion({ titulo, cuerpo }) {
+    const base = textoNoticiaPublica(cuerpo);
+    if (redactorDePrueba) {
+        const custom = await redactorDePrueba({ titulo, cuerpo: base });
+        if (custom && custom.cuerpo) {
+            return {
+                titulo: String(custom.titulo || titulo).trim() || titulo,
+                cuerpo: textoNoticiaPublica(custom.cuerpo),
+                resumen: custom.resumen || '',
+                origen: 'reescrito'
+            };
+        }
+    }
+    try {
+        const ia = await generateArticleContent({ url: '', title: titulo, description: base });
+        const nuevo = ia && textoNoticiaPublica(ia.articuloGenerado);
+        if (nuevo && nuevo.length >= 80) {
+            const resumen = await generateSummaryWithGemini(nuevo);
+            return {
+                titulo: String((ia && ia.tituloViral) || titulo).replace(/\s+/g, ' ').trim() || titulo,
+                cuerpo: nuevo,
+                resumen: typeof resumen === 'string' ? resumen : '',
+                origen: 'reescrito'
+            };
+        }
+    } catch (error) {
+        console.warn(`[Working] No se pudo reescribir la noticia (${error.message}). Se publica el texto pegado, sin el listado de archivos.`);
+    }
+    return { titulo, cuerpo: base, resumen: '', origen: 'crudo' };
+}
 
 const EN_CURSO = new Set(['preparando', 'enviada', 'en_cola', 'procesando']);
 
@@ -98,13 +136,15 @@ async function sendToProduction(investigationKey, body, actor, ip, req) {
     }
     const intento = active ? active.intento + 1 : 1;
     const enlace = await uniqueLink(investigation, dossier.fuentes, intento);
+    const publicado = await redactarPublicacion({ titulo: texto.titulo, cuerpo: texto.cuerpo });
     const fields = camposArticulo({
         investigacion: investigation,
-        texto,
+        texto: Object.assign({}, texto, { titulo: publicado.titulo, cuerpo: publicado.cuerpo }),
         imagen,
         enlace,
-        resumen: texto.resumen
+        resumen: excerpt(publicado.cuerpo, 280)
     });
+    if (publicado.resumen) fields.aiSummary = String(publicado.resumen).slice(0, 2000);
     if (revisarFiltroOnce(fields) && !(body && body.confirmarOnce === true)) {
         throw new HttpError(409, 'El filtro existente de la ONCE excluiría esta noticia de los bots de video. Confirmá el envío si igual querés publicarla en la web.', 'FILTRO_ONCE');
     }
@@ -156,8 +196,10 @@ async function sendToProduction(investigationKey, body, actor, ip, req) {
             enlaceOriginal: article.enlaceOriginal,
             categoria: article.categoria,
             pais: article.pais,
-            origenTexto: texto.origen,
-            nota: 'Entró la noticia cruda, con prioridad máxima. El despachador actual arma las escenas y el video. Working no pidió otro JSON.'
+            origenTexto: publicado.origen,
+            nota: publicado.origen === 'reescrito'
+                ? 'Se publicó una redacción nueva del título y del cuerpo. El listado de fuentes, imágenes y videos no entra en ese texto.'
+                : 'La redacción no respondió. Se publicó el texto pegado, sin el listado de archivos.'
         };
         production.ultimoEstadoNotificado = mapped.estado;
         await production.save();
@@ -307,5 +349,7 @@ module.exports = {
     getProduction,
     refreshLinked,
     chooseText,
-    chooseImage
+    chooseImage,
+    redactarPublicacion,
+    setRedactorForTests
 };

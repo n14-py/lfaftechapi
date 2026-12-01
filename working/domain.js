@@ -193,38 +193,8 @@ function camposArticulo({ investigacion, texto, imagen, enlace, resumen }) {
     };
 }
 
-function describirMaterial(archivos, tipo, titulo) {
-    const items = (archivos || []).filter((item) => item.tipo === tipo && !item.eliminadoEn);
-    if (!items.length) return '';
-    const lines = items.map((item, index) => {
-        const nombre = cleanLine(item.descripcion || item.nombreOriginal || item.urlExterna || 'Sin descripción', 400);
-        const extra = item.sinSonido ? ' Sin sonido.' : '';
-        const donde = item.urlExterna ? ` ${item.urlExterna}` : '';
-        return `${index + 1}. ${nombre}.${extra}${donde}`;
-    });
-    return `${titulo}\n${lines.join('\n')}`;
-}
-
-function noticiaCruda({ investigacion, fuentes, archivos }) {
-    const cuerpo = cleanBody((investigacion && investigacion.textoRecopilado) || '', 100000);
-    const bloques = [cuerpo];
-    const utiles = (fuentes || []).filter((item) => item.marca !== 'descartada' && (item.medio || item.url || item.fragmento));
-    if (utiles.length) {
-        const lines = utiles.map((item, index) => {
-            const medio = cleanLine(item.medio || 'Fuente', 180);
-            const url = item.url ? ` ${item.url}` : '';
-            const fragmento = item.fragmento ? ` ${cleanLine(item.fragmento, 500)}` : '';
-            return `${index + 1}. ${medio}.${url}${fragmento}`;
-        });
-        bloques.push(`Fuentes\n${lines.join('\n')}`);
-    }
-    const imagenes = describirMaterial(archivos, 'imagen', 'Imágenes');
-    const videos = describirMaterial(archivos, 'video', 'Videos');
-    const audios = describirMaterial(archivos, 'audio', 'Audios');
-    if (imagenes) bloques.push(imagenes);
-    if (videos) bloques.push(videos);
-    if (audios) bloques.push(audios);
-    return bloques.filter(Boolean).join('\n\n');
+function noticiaCruda({ investigacion }) {
+    return cleanBody((investigacion && investigacion.textoRecopilado) || '', 100000);
 }
 
 function listoParaEnviar(dossier) {

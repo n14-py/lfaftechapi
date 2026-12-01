@@ -51,8 +51,11 @@ async function testPure() {
         archivos: [{ tipo: 'video', descripcion: 'Toma del lugar', sinSonido: true, eliminadoEn: null }]
     });
     assert.strictEqual(cruda.includes('cuerpo original pegado'), true);
-    assert.strictEqual(cruda.includes('Diario'), true);
-    assert.strictEqual(cruda.includes('Sin sonido'), true);
+    assert.strictEqual(cruda.includes('Diario'), false);
+    assert.strictEqual(cruda.includes('Sin sonido'), false);
+    assert.strictEqual(cruda.includes('Fuentes'), false);
+    assert.strictEqual(cruda.includes('Imágenes'), false);
+    assert.strictEqual(cruda.includes('Videos'), false);
     assert.strictEqual(cruda.trim().startsWith('{'), false);
     assert.deepStrictEqual(domain.listoParaEnviar({
         investigacion: { titulo: '', textoRecopilado: 'corto' },

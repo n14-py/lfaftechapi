@@ -533,7 +533,7 @@ function sendSheet() {
             <label class="field wide"><span>Fragmento</span><textarea data-s="fragmento" rows="2">${esc(source.fragmento || '')}</textarea></label>
         </div>
     </article>`).join('');
-    return `<p class="note">Los campos con ${req()} son obligatorios. Enviar guarda la noticia cruda y la pone primera en la misma cola que las noticias de la API. Este botón no le pide otro JSON a la IA.</p>
+    return `<p class="note">Los campos con ${req()} son obligatorios. Enviar redacta de nuevo el título y el cuerpo para la web, para que no queden iguales a la fuente, y pone esa nota primera en la cola. No publica la lista de fuentes, imágenes ni videos.</p>
         <label class="field"><span>Título de la noticia original ${req()}</span><input data-field="titulo" value="${esc(inv.titulo || '')}"></label>
         <label class="field"><span>Cuerpo de la noticia original ${req()}</span><textarea class="manuscript" data-field="textoRecopilado" style="min-height:280px">${esc(inv.textoRecopilado || '')}</textarea></label>
         <div class="row-actions"><button class="btn" type="button" id="paste-text">Pegar desde el portapapeles</button></div>
@@ -709,7 +709,7 @@ function aiPanel() {
     const run = state.editor.dossier.ia;
     const result = run && run.resultado;
     if (!result) {
-        return `<p class="note">La noticia cruda entra en la cola actual. El guion de escenas lo arma ese sistema, no un segundo análisis de este panel. El texto que pegaste no se reescribe.</p>`;
+        return `<p class="note">El título y el cuerpo que se publican en la web se redactan de nuevo. El listado de archivos no entra en ese texto. El guion de escenas lo arma el sistema de videos.</p>`;
     }
     const list = (items) => items && items.length ? `<ul>${items.map((item) => `<li>${esc(typeof item === 'string' ? item : `${item.id || ''} ${item.motivo || ''}`)}</li>`).join('')}</ul>` : '<p class="faint">Nada marcado en esta lista.</p>';
     return `<p class="note">Este resultado quedó de un intento anterior. Enviar ya no le pide otro JSON a la IA. ${esc(when(run.createdAt))}</p>
@@ -755,7 +755,7 @@ function productionPanel() {
     const canReprocess = prod && !['preparando', 'enviada', 'en_cola', 'procesando'].includes(prod.estado);
     return `<div class="timeline-list">${timeline}</div>
         ${current === 'error_generacion' ? '<p class="alert">La generación falló. El motivo está en la ficha de abajo.</p>' : ''}
-        <p class="note">${prod ? 'La noticia cruda ya está en la cola del sistema actual, con prioridad máxima. Acá se ve si arma el guion, si un bot la toma y si el video sale. El texto pegado no se reescribe.' : 'Todavía no se envió. El botón Enviar, en la primera pestaña, pone la noticia cruda primera en la cola. Este panel no le pide otro JSON a la IA.'}</p>
+        <p class="note">${prod ? 'La nota ya está en la cola, con prioridad máxima. En la web va el título y el cuerpo redactados, sin la lista de fuentes, imágenes ni videos.' : 'Todavía no se envió. El botón Enviar, en la primera pestaña, redacta la nota y la pone primera en la cola.'}</p>
         <div class="row-actions">
             ${canReprocess ? '<button class="btn" type="button" id="reprocess">Reprocesar</button>' : ''}
             <button class="btn" type="button" id="refresh-prod">Actualizar estado</button>
@@ -1233,7 +1233,7 @@ function sendProduction(reprocess) {
         await reloadDossier();
     };
     if (!reprocess) return go();
-    confirmText('Reprocesar', 'Se vuelve a mandar la misma noticia cruda a la cola. Escribí ENVIAR para confirmar.', 'ENVIAR', go);
+    confirmText('Reprocesar', 'Se vuelve a redactar y a mandar la noticia a la cola. Escribí ENVIAR para confirmar.', 'ENVIAR', go);
 }
 
 function bindYoutube() {

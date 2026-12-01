@@ -21,7 +21,7 @@ No hay una billetera, ni un descuento del 10 %, ni un crédito de 0,25 $ en este
 
 Working no llama funciones internas del worker. Cuando se confirma el envío, crea un `Article` con el contrato que el despachador ya entiende: `titulo`, `descripcion`, `imagen`, `articuloGenerado`, `categoria`, `pais`, `sitio`, `enlaceOriginal`, `videoProcessingStatus: pending`.
 
-El texto pegado en el expediente es el que se manda. `articuloGenerado` lleva el cuerpo original y, al final, las fuentes y las descripciones de imágenes, videos y audios. El expediente original queda en `working_investigations`.
+El texto que se guarda y se publica en la web es una redacción nueva del título y del cuerpo, hecha con el mismo generador que las noticias de la API. No incluye la lista de fuentes, imágenes, videos ni audios. Si esa redacción no responde, se publica el texto pegado, igual sin esa lista. El original queda en `working_investigations`. Las descripciones de los archivos viajan solo al JSON de escenas.
 
 ## Escenas de una carga manual
 
