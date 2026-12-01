@@ -44,6 +44,22 @@ async function testPure() {
     assert.strictEqual(security.safeEqual('clave-de-prueba-working', 'clave-de-prueba-working'), true);
     assert.strictEqual(security.safeEqual('clave-de-prueba-working', 'otra'), false);
 
+    assert.strictEqual(media.detect(Buffer.from('ID3' + 'x'.repeat(12))), 'mp3');
+    const cruda = domain.noticiaCruda({
+        investigacion: { titulo: 'Título original', textoRecopilado: 'Este es el cuerpo original pegado por la redacción y no es un JSON.' },
+        fuentes: [{ medio: 'Diario', url: 'https://ejemplo.com/nota', fragmento: 'Dijo que sí.', marca: 'principal' }],
+        archivos: [{ tipo: 'video', descripcion: 'Toma del lugar', sinSonido: true, eliminadoEn: null }]
+    });
+    assert.strictEqual(cruda.includes('cuerpo original pegado'), true);
+    assert.strictEqual(cruda.includes('Diario'), true);
+    assert.strictEqual(cruda.includes('Sin sonido'), true);
+    assert.strictEqual(cruda.trim().startsWith('{'), false);
+    assert.deepStrictEqual(domain.listoParaEnviar({
+        investigacion: { titulo: '', textoRecopilado: 'corto' },
+        fuentes: [],
+        archivos: []
+    }).length > 0, true);
+
     const original = { textoRecopilado: 'TEXTO PEGADO POR EL EDITOR' };
     const patch = resultadoNoTocaExpediente();
     assert.strictEqual(original.textoRecopilado, 'TEXTO PEGADO POR EL EDITOR');
@@ -98,6 +114,7 @@ async function testPure() {
     assert.strictEqual(fields.categoria, 'salud');
     assert.strictEqual(fields.pais, 'ar');
     assert.strictEqual(fields.videoProcessingStatus, 'pending');
+    assert.strictEqual(fields.prioridadCola, 1);
     assert.strictEqual(fields.sitio, 'noticias.lat');
     assert.notStrictEqual(fields.articuloGenerado, 'original');
 

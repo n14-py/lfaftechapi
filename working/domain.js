@@ -183,13 +183,68 @@ function camposArticulo({ investigacion, texto, imagen, enlace, resumen }) {
         sitio: 'noticias.lat',
         categoria: categoriaBot(investigacion.categoria),
         pais: isoPais(investigacion.pais),
-        fuente: 'Noticias LAT Working',
+        fuente: cleanLine(texto.fuente, 180) || 'Noticias LAT Working',
         enlaceOriginal: enlace,
         fecha: investigacion.fechaAcontecimiento ? new Date(investigacion.fechaAcontecimiento) : new Date(),
         articuloGenerado: cuerpo,
         telegramPosted: false,
-        videoProcessingStatus: 'pending'
+        videoProcessingStatus: 'pending',
+        prioridadCola: 1
     };
+}
+
+function describirMaterial(archivos, tipo, titulo) {
+    const items = (archivos || []).filter((item) => item.tipo === tipo && !item.eliminadoEn);
+    if (!items.length) return '';
+    const lines = items.map((item, index) => {
+        const nombre = cleanLine(item.descripcion || item.nombreOriginal || item.urlExterna || 'Sin descripción', 400);
+        const extra = item.sinSonido ? ' Sin sonido.' : '';
+        const donde = item.urlExterna ? ` ${item.urlExterna}` : '';
+        return `${index + 1}. ${nombre}.${extra}${donde}`;
+    });
+    return `${titulo}\n${lines.join('\n')}`;
+}
+
+function noticiaCruda({ investigacion, fuentes, archivos }) {
+    const cuerpo = cleanBody((investigacion && investigacion.textoRecopilado) || '', 100000);
+    const bloques = [cuerpo];
+    const utiles = (fuentes || []).filter((item) => item.marca !== 'descartada' && (item.medio || item.url || item.fragmento));
+    if (utiles.length) {
+        const lines = utiles.map((item, index) => {
+            const medio = cleanLine(item.medio || 'Fuente', 180);
+            const url = item.url ? ` ${item.url}` : '';
+            const fragmento = item.fragmento ? ` ${cleanLine(item.fragmento, 500)}` : '';
+            return `${index + 1}. ${medio}.${url}${fragmento}`;
+        });
+        bloques.push(`Fuentes\n${lines.join('\n')}`);
+    }
+    const imagenes = describirMaterial(archivos, 'imagen', 'Imágenes');
+    const videos = describirMaterial(archivos, 'video', 'Videos');
+    const audios = describirMaterial(archivos, 'audio', 'Audios');
+    if (imagenes) bloques.push(imagenes);
+    if (videos) bloques.push(videos);
+    if (audios) bloques.push(audios);
+    return bloques.filter(Boolean).join('\n\n');
+}
+
+function listoParaEnviar(dossier) {
+    const investigacion = (dossier && dossier.investigacion) || {};
+    const faltan = [];
+    if (!cleanLine(investigacion.titulo, 180)) faltan.push('el título original');
+    if (cleanText(investigacion.textoRecopilado, 400000).trim().length < 40) faltan.push('el cuerpo original');
+    const fuentes = ((dossier && dossier.fuentes) || []).filter((item) => item.marca !== 'descartada' && (cleanLine(item.medio, 180) || item.url));
+    if (!fuentes.length) faltan.push('una fuente');
+    const vivos = ((dossier && dossier.archivos) || []).filter((item) => !item.eliminadoEn);
+    const imagenes = vivos.filter((item) => item.tipo === 'imagen');
+    const videos = vivos.filter((item) => item.tipo === 'video');
+    const audios = vivos.filter((item) => item.tipo === 'audio');
+    if (!imagenes.length) faltan.push('una imagen');
+    const videosPropios = videos.filter((item) => !item.esDerivado);
+    if (!videosPropios.length) faltan.push('un video');
+    if (imagenes.some((item) => !cleanText(item.descripcion, 4000).trim())) faltan.push('la descripción de cada imagen');
+    if (videosPropios.some((item) => !cleanText(item.descripcion, 4000).trim())) faltan.push('la descripción de cada video');
+    if (audios.filter((item) => !item.esDerivado).some((item) => !cleanText(item.descripcion, 4000).trim())) faltan.push('la descripción de cada audio');
+    return faltan;
 }
 
 function cleanBody(value, max) {
@@ -209,6 +264,7 @@ function buildPackage(input) {
     const fragmentos = input.fragmentos || [];
     const imagenes = archivos.filter((item) => item.tipo === 'imagen' && !item.eliminadoEn);
     const videos = archivos.filter((item) => item.tipo === 'video' && !item.eliminadoEn);
+    const audios = archivos.filter((item) => item.tipo === 'audio' && !item.eliminadoEn);
     return {
         codigo: investigacion.codigo,
         tituloReferencia: investigacion.titulo,
@@ -226,6 +282,7 @@ function buildPackage(input) {
         enlacesOriginales: fuentes.map((item) => item.url).filter(Boolean),
         imagenes: imagenes.map(archivoPaquete),
         videos: videos.map(archivoPaquete),
+        audios: audios.map(archivoPaquete),
         fragmentos: fragmentos.map(fragmentoPaquete),
         descripcionesAudiovisuales: archivos
             .filter((item) => !item.eliminadoEn && item.descripcion)
@@ -555,6 +612,8 @@ module.exports = {
     mapArticleStatus,
     revisarFiltroOnce,
     camposArticulo,
+    noticiaCruda,
+    listoParaEnviar,
     resultadoNoTocaExpediente,
     buildPackage,
     buildPrompt,

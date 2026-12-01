@@ -140,11 +140,17 @@ const MIME_POR_EXTENSION = {
     webp: 'image/webp',
     mp4: 'video/mp4',
     mov: 'video/quicktime',
-    webm: 'video/webm'
+    webm: 'video/webm',
+    mp3: 'audio/mpeg',
+    wav: 'audio/wav',
+    ogg: 'audio/ogg',
+    flac: 'audio/flac',
+    m4a: 'audio/mp4'
 };
 
 const EXTENSIONES_IMAGEN = ['jpg', 'jpeg', 'png', 'gif', 'webp'];
 const EXTENSIONES_VIDEO = ['mp4', 'mov', 'webm'];
+const EXTENSIONES_AUDIO = ['mp3', 'wav', 'ogg', 'flac', 'm4a'];
 
 function porId(lista, id) {
     return lista.find((item) => item.id === id) || null;
@@ -182,6 +188,7 @@ module.exports = {
     MIME_POR_EXTENSION,
     EXTENSIONES_IMAGEN,
     EXTENSIONES_VIDEO,
+    EXTENSIONES_AUDIO,
     porId,
     catalogo
 };

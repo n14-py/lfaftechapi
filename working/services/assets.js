@@ -46,6 +46,7 @@ function metaFromBody(body) {
         }
     }
     if (has('fuenteId')) data.fuenteId = body.fuenteId || null;
+    if (has('sinSonido')) data.sinSonido = Boolean(body.sinSonido);
     return data;
 }
 
@@ -128,6 +129,8 @@ async function ingestFile({ tempPath, originalName, investigation, actor, ip, or
             } catch (error) {
                 miniaturaRelativa = '';
             }
+        } else if (inspected.tipo === 'audio') {
+            duracionSeg = await durationOf(full).catch(() => null);
         } else {
             duracionSeg = await durationOf(full).catch(() => null);
             miniaturaRelativa = await makeVideoThumb(full, thumbBase);
@@ -327,8 +330,11 @@ function sendThumb(res, asset) {
     fs.createReadStream(full).pipe(res);
 }
 
-async function publishStill(asset, req) {
-    if (!asset || asset.tipo !== 'imagen' || !derechosUsables(asset.derechos)) return '';
+async function publishStill(asset, req, options) {
+    if (!asset || asset.tipo !== 'imagen') return '';
+    if (asset.derechos === 'no_utilizar' || asset.derechos === 'solo_referencia') return '';
+    const adjunto = Boolean(options && options.permitirAdjunto && asset.rutaRelativa);
+    if (!derechosUsables(asset.derechos) && !adjunto) return '';
     if (asset.urlExterna && /^https?:\/\//.test(asset.urlExterna) && !asset.rutaRelativa) {
         return asset.urlExterna;
     }
@@ -347,7 +353,7 @@ async function library(query, actor) {
     const page = Math.max(1, Number(query.pagina) || 1);
     const limit = Math.min(60, Math.max(1, Number(query.limite) || 24));
     const filter = { eliminadoEn: null };
-    if (query.tipo === 'imagen' || query.tipo === 'video') filter.tipo = query.tipo;
+    if (query.tipo === 'imagen' || query.tipo === 'video' || query.tipo === 'audio') filter.tipo = query.tipo;
     if (query.pais) filter.pais = query.pais;
     if (query.categoria) filter.categoria = query.categoria;
     if (query.derechos) filter.derechos = query.derechos;

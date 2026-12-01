@@ -58,7 +58,7 @@ const sourceSchema = new mongoose.Schema({
 
 const assetSchema = new mongoose.Schema({
     investigacionId: { type: mongoose.Schema.Types.ObjectId, ref: 'WorkingInvestigation', default: null, index: true },
-    tipo: { type: String, enum: ['imagen', 'video'], required: true, index: true },
+    tipo: { type: String, enum: ['imagen', 'video', 'audio'], required: true, index: true },
     origenCarga: { type: String, default: 'archivo' },
     nombreOriginal: { type: String, default: '' },
     mime: { type: String, default: '' },
@@ -87,7 +87,8 @@ const assetSchema = new mongoose.Schema({
     esDerivado: { type: Boolean, default: false },
     derivadoDe: { type: mongoose.Schema.Types.ObjectId, default: null },
     edicion: { type: Object, default: null },
-    notaDescarga: { type: String, default: '' }
+    notaDescarga: { type: String, default: '' },
+    sinSonido: { type: Boolean, default: false }
 }, { timestamps: true });
 
 const clipSchema = new mongoose.Schema({

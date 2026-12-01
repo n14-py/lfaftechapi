@@ -11,6 +11,12 @@ Módulo nuevo, montado solo en `/working`. El circuito viejo de noticias, bots, 
 
 No se modificaron `syncController`, `articleController`, `geminiClient`, el modelo `Article` ni las rutas `/api/articles`.
 
+## Envío
+
+El botón Enviar no le pide otro análisis en JSON a la IA de este panel. Guarda el título, el cuerpo, la fuente y las descripciones de imágenes, videos y audios, y crea un artículo pendiente con `prioridadCola: 1`. El despachador de videos largos ordena por ese campo y después por fecha, así que la carga manual pasa adelante de las noticias que llegan por la API. El despachador sigue armando las escenas y llamando a los bots como siempre.
+
+No hay una billetera, ni un descuento del 10 %, ni un crédito de 0,25 $ en este backend. Los ingresos que se pueden ver son los estimados de YouTube del video asociado, cuando hay tokens.
+
 ## Cómo entra una investigación al bot
 
 Working no llama funciones internas del worker. Cuando se confirma el envío, crea un `Article` con el contrato que el despachador ya entiende: `titulo`, `descripcion`, `imagen`, `articuloGenerado`, `categoria`, `pais`, `sitio`, `enlaceOriginal`, `videoProcessingStatus: pending`.

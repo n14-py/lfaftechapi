@@ -3,12 +3,13 @@ const state = { actor: null, catalogo: null, editor: null, generation: 0 };
 
 const EDITORIAL = new Set(['borrador', 'pendiente_revision', 'aprobada', 'lista_produccion', 'rechazada', 'cancelado']);
 const TABS = [
+    ['enviar', 'Enviar'],
     ['informacion', 'Información'],
     ['texto', 'Texto recopilado'],
     ['fuentes', 'Fuentes'],
     ['imagenes', 'Imágenes'],
     ['videos', 'Videos'],
-    ['ia', 'Procesamiento IA'],
+    ['audios', 'Audios'],
     ['produccion', 'Producción'],
     ['estadisticas', 'Estadísticas'],
     ['historial', 'Historial']
@@ -236,8 +237,8 @@ async function route() {
         if (state.actor.rol !== 'admin') return viewList(new URLSearchParams(), generation);
         return viewDashboard(generation);
     }
-    if (parts[0] === 'investigaciones' && parts[1] === 'nueva') return openEditor(null, parts[2] || 'informacion');
-    if (parts[0] === 'investigaciones' && parts[1]) return openEditor(parts[1], parts[2] || 'informacion');
+    if (parts[0] === 'investigaciones' && parts[1] === 'nueva') return openEditor(null, parts[2] || 'enviar');
+    if (parts[0] === 'investigaciones' && parts[1]) return openEditor(parts[1], parts[2] || 'enviar');
     if (parts[0] === 'investigaciones') return viewList(query, generation);
     if (parts[0] === 'biblioteca') return viewLibrary(query, generation);
     if (parts[0] === 'calendario') return viewCalendar(query, generation);
@@ -409,7 +410,7 @@ async function openEditor(id, tab) {
             <div class="sheet" id="panel"></div>
         </div>
         <div class="savebar" id="savebar"></div>`;
-    state.editor = { dossier: emptyDossier(), tab: TABS.some(([key]) => key === tab) ? tab : 'informacion', timer: null, dirty: false };
+    state.editor = { dossier: emptyDossier(), tab: TABS.some(([key]) => key === tab) ? tab : 'enviar', timer: null, dirty: false };
     const editor = document.getElementById('editor');
     editor.addEventListener('input', (event) => {
         if (event.target.matches('[data-field]')) scheduleSave();
@@ -502,16 +503,72 @@ function selectOptions(list, selected, empty) {
 
 function panelHtml() {
     const tab = state.editor.tab;
+    if (tab === 'enviar') return sendSheet();
     if (tab === 'informacion') return infoPanel();
     if (tab === 'texto') return textPanel();
     if (tab === 'fuentes') return sourcesPanel();
     if (tab === 'imagenes') return mediaPanel('imagen');
     if (tab === 'videos') return mediaPanel('video');
-    if (tab === 'ia') return aiPanel();
+    if (tab === 'audios') return mediaPanel('audio');
     if (tab === 'produccion') return productionPanel();
     if (tab === 'estadisticas') return statsPanel();
     if (tab === 'historial') return '<div id="history-box"><p class="muted">Cargando historial…</p></div>';
     return '';
+}
+
+function req() { return '<i class="req">*</i>'; }
+
+function sendSheet() {
+    const inv = state.editor.dossier.investigacion;
+    const fuentes = state.editor.dossier.fuentes || [];
+    const archivos = state.editor.dossier.archivos || [];
+    const imagenes = archivos.filter((item) => item.tipo === 'imagen' && !item.esDerivado);
+    const videos = archivos.filter((item) => item.tipo === 'video' && !item.esDerivado);
+    const audios = archivos.filter((item) => item.tipo === 'audio' && !item.esDerivado);
+    const enviada = Boolean(state.editor.dossier.produccion);
+    const fuenteCards = fuentes.map((source) => `<article class="source-card" data-source="${source._id}">
+        <div class="grid-2">
+            <label class="field"><span>Medio ${req()}</span><input data-s="medio" value="${esc(source.medio || '')}"></label>
+            <label class="field"><span>URL</span><input data-s="url" value="${esc(source.url || '')}"></label>
+            <label class="field wide"><span>Fragmento</span><textarea data-s="fragmento" rows="2">${esc(source.fragmento || '')}</textarea></label>
+        </div>
+    </article>`).join('');
+    return `<p class="note">Los campos con ${req()} son obligatorios. Enviar guarda la noticia cruda y la pone primera en la misma cola que las noticias de la API. Este botón no le pide otro JSON a la IA.</p>
+        <label class="field"><span>Título de la noticia original ${req()}</span><input data-field="titulo" value="${esc(inv.titulo || '')}"></label>
+        <label class="field"><span>Cuerpo de la noticia original ${req()}</span><textarea class="manuscript" data-field="textoRecopilado" style="min-height:280px">${esc(inv.textoRecopilado || '')}</textarea></label>
+        <div class="row-actions"><button class="btn" type="button" id="paste-text">Pegar desde el portapapeles</button></div>
+        <h3>Fuente ${req()}</h3>
+        <div class="cards">${fuenteCards || '<p class="empty">Todavía no hay fuentes.</p>'}</div>
+        <form class="grid-2" id="quick-source">
+            <label class="field"><span>Medio o plataforma</span><input name="medio" placeholder="Nombre del medio"></label>
+            <label class="field"><span>URL original</span><input name="url" placeholder="https://"></label>
+            <div class="field"><button class="btn" type="submit">Agregar fuente</button></div>
+        </form>
+        <h3>Imágenes ${req()}</h3>
+        <p class="note">Cada imagen lleva su descripción. Hace falta al menos una para que el sistema actual arme el video.</p>
+        <div class="row-actions"><label class="btn">Subir imágenes<input id="image-input" type="file" hidden multiple accept="image/jpeg,image/png,image/webp,image/gif"></label></div>
+        <div class="cards">${imagenes.map((item) => miniMedia(item)).join('') || '<p class="empty">No hay imágenes.</p>'}</div>
+        <h3>Videos ${req()}</h3>
+        <p class="note">Hace falta al menos un video y su descripción. Quitar sonido deja el original intacto y prepara una copia muda.</p>
+        <div class="row-actions"><label class="btn">Subir videos<input id="video-input" type="file" hidden multiple accept="video/mp4,video/webm,video/quicktime"></label></div>
+        <div class="cards">${videos.map((item) => miniMedia(item)).join('') || '<p class="empty">No hay videos.</p>'}</div>
+        <h3>Audios</h3>
+        <p class="note">Opcional. Si hay un audio, también lleva descripción.</p>
+        <div class="row-actions"><label class="btn">Subir audios<input id="audio-input" type="file" hidden multiple accept="audio/mpeg,audio/wav,audio/ogg,audio/flac,audio/mp4,.mp3,.wav,.ogg,.flac,.m4a"></label></div>
+        <div class="cards">${audios.map((item) => miniMedia(item)).join('') || '<p class="empty">No hay audios.</p>'}</div>
+        <div class="row-actions" style="margin-top:18px">
+            ${enviada ? '<p class="note">Esta noticia ya está en la cola. El estado se sigue en Producción.</p>' : '<button class="btn-primary" type="button" id="send-prod">Enviar</button>'}
+        </div>`;
+}
+
+function miniMedia(item) {
+    const mute = item.tipo === 'video' ? `<label class="note"><input data-sin-sonido type="checkbox" ${item.sinSonido ? 'checked' : ''}> Quitar sonido</label>` : '';
+    return `<article class="card" data-asset="${item._id}">
+        <p><strong>${esc(item.nombreOriginal || item.urlExterna || item.tipo)}</strong></p>
+        <label class="field"><span>Descripción ${req()}</span><textarea data-m="descripcion" rows="2">${esc(item.descripcion || '')}</textarea></label>
+        ${mute}
+        ${item.sinSonido ? '<p class="note">Marcado sin sonido.</p>' : ''}
+    </article>`;
 }
 
 function infoPanel() {
@@ -574,25 +631,35 @@ function sourcesPanel() {
 function mediaPanel(tipo) {
     const items = state.editor.dossier.archivos.filter((item) => item.tipo === tipo);
     const clips = state.editor.dossier.fragmentos || [];
-    return `<div class="drop" id="drop-zone">${tipo === 'imagen' ? 'Soltá imágenes, pegá una captura o elegí archivos.' : 'Soltá videos propios. Un enlace de TikTok, Facebook o YouTube queda como referencia: no se descarga.'}</div>
+    const accept = tipo === 'imagen'
+        ? 'image/jpeg,image/png,image/webp,image/gif'
+        : tipo === 'audio'
+            ? 'audio/mpeg,audio/wav,audio/ogg,audio/flac,audio/mp4,.mp3,.wav,.ogg,.flac,.m4a'
+            : 'video/mp4,video/webm,video/quicktime';
+    const drop = tipo === 'imagen'
+        ? 'Soltá imágenes, pegá una captura o elegí archivos.'
+        : tipo === 'audio'
+            ? 'Soltá audios propios. Cada uno necesita una descripción.'
+            : 'Soltá videos propios. Un enlace de TikTok, Facebook o YouTube queda como referencia: no se descarga.';
+    return `<div class="drop" id="drop-zone">${drop}</div>
         <div class="row-actions">
-            <label class="btn">Subir desde el equipo<input id="file-input" type="file" hidden multiple accept="${tipo === 'imagen' ? 'image/jpeg,image/png,image/webp,image/gif' : 'video/mp4,video/webm,video/quicktime'}"></label>
+            <label class="btn">Subir desde el equipo<input id="file-input" type="file" hidden multiple accept="${accept}"></label>
             ${tipo === 'imagen' ? '<button class="btn" type="button" id="paste-image">Pegar imagen</button>' : ''}
         </div>
-        <form class="grid-2" id="link-form">
+        ${tipo === 'audio' ? '' : `<form class="grid-2" id="link-form">
             <label class="field wide"><span>${tipo === 'imagen' ? 'URL de la imagen' : 'Enlace del video'}</span><input name="url" placeholder="https://"></label>
             ${tipo === 'video' ? `<label class="field"><span>Plataforma</span><select name="plataforma">${selectOptions(state.catalogo.plataformas, 'otra')}</select></label>` : ''}
             <label class="field"><span>Autor o cuenta</span><input name="autor"></label>
             <label class="field"><span>Descripción</span><input name="descripcion"></label>
             <div class="field"><button class="btn" type="submit">Agregar enlace</button></div>
-        </form>
+        </form>`}
         <div class="${tipo === 'video' ? 'media-stack' : 'media-grid'}">${items.map((item) => mediaCard(item, clips)).join('') || '<p class="empty">No hay material en esta pestaña.</p>'}</div>`;
 }
 
 function mediaCard(item, clips) {
     const thumb = item.miniaturaRelativa ? ` style="background-image:url('/working/api/archivos/${item._id}/miniatura')"` : '';
     const ownClips = clips.filter((clip) => String(clip.archivoId) === String(item._id));
-    const player = item.tipo === 'video' && item.rutaRelativa ? `<div class="stage" data-aspect="16:9" data-video="${item._id}"><video src="/working/api/archivos/${item._id}/contenido" preload="metadata"></video></div>
+    const player = item.tipo === 'video' && item.rutaRelativa ? `<div class="stage" data-aspect="16:9" data-video="${item._id}"><video src="/working/api/archivos/${item._id}/contenido" ${item.sinSonido ? 'muted' : ''} preload="metadata"></video></div>
         <input class="timeline" data-playhead type="range" min="0" max="1" step="0.1" value="0">
         <div class="grid-3">
             <label class="field"><span>Inicio</span><input data-in type="number" min="0" step="0.1" value="0"></label>
@@ -607,7 +674,7 @@ function mediaCard(item, clips) {
             <button class="btn" type="button" data-mark-in>Marcar inicio</button>
             <button class="btn" type="button" data-mark-out>Marcar fin</button>
             <button class="btn" type="button" data-rotate>Girar</button>
-            <label class="note"><input data-mute type="checkbox"> Silenciar</label>
+            <label class="note"><input data-mute data-sin-sonido type="checkbox" ${item.sinSonido ? 'checked' : ''}> Quitar sonido</label>
             <button class="btn-primary" type="button" data-render>Guardar versión editada</button>
             <button class="btn" type="button" data-clip>Guardar fragmento</button>
         </div>
@@ -617,6 +684,7 @@ function mediaCard(item, clips) {
         <p><strong>${esc(item.nombreOriginal || item.urlExterna || 'Material')}</strong></p>
         <p class="note">${esc(item.notaDescarga || '')} ${item.esDerivado ? 'Copia editada.' : ''}</p>
         ${player}
+        ${item.tipo === 'audio' && item.rutaRelativa ? `<audio controls preload="metadata" src="/working/api/archivos/${item._id}/contenido"></audio>` : ''}
         <label class="field"><span>Descripción</span><textarea data-m="descripcion" rows="2">${esc(item.descripcion || '')}</textarea></label>
         <label class="field"><span>Procedencia</span><input data-m="procedencia" value="${esc(item.procedencia || '')}"></label>
         <label class="field"><span>Autor o propietario</span><input data-m="autor" value="${esc(item.autor || '')}"></label>
@@ -638,10 +706,10 @@ function aiPanel() {
     const run = state.editor.dossier.ia;
     const result = run && run.resultado;
     if (!result) {
-        return `<p class="note">La IA recibe el expediente completo: texto, fuentes, material y derechos. El texto que pegaste no se sobrescribe.</p><button class="btn-primary" type="button" id="run-ai">Analizar expediente</button>`;
+        return `<p class="note">La noticia cruda entra en la cola actual. El guion de escenas lo arma ese sistema, no un segundo análisis de este panel. El texto que pegaste no se reescribe.</p>`;
     }
     const list = (items) => items && items.length ? `<ul>${items.map((item) => `<li>${esc(typeof item === 'string' ? item : `${item.id || ''} ${item.motivo || ''}`)}</li>`).join('')}</ul>` : '<p class="faint">Nada marcado en esta lista.</p>';
-    return `<div class="row-actions"><button class="btn-primary" type="button" id="run-ai">Volver a analizar</button><span class="note">${esc(when(run.createdAt))} · ${esc(run.modelo || '')}</span></div>
+    return `<p class="note">Este resultado quedó de un intento anterior. Enviar ya no le pide otro JSON a la IA. ${esc(when(run.createdAt))}</p>
         <section class="panel"><h3>Hechos confirmados</h3>${list(result.hechosConfirmados)}</section>
         <section class="panel"><h3>Afirmaciones no verificadas</h3>${list(result.afirmacionesNoVerificadas)}</section>
         <section class="panel"><h3>Contradicciones</h3>${list(result.contradicciones)}</section>
@@ -684,9 +752,8 @@ function productionPanel() {
     const canReprocess = prod && !['preparando', 'enviada', 'en_cola', 'procesando'].includes(prod.estado);
     return `<div class="timeline-list">${timeline}</div>
         ${current === 'error_generacion' ? '<p class="alert">La generación falló. El motivo está en la ficha de abajo.</p>' : ''}
-        <p class="note">Enviar crea una noticia en el circuito actual de Noticias LAT, con el formato que el bot ya entiende. No se manda dos veces si ya hay un envío activo. El texto pegado original permanece en este expediente.</p>
+        <p class="note">${prod ? 'La noticia cruda ya está en la cola del sistema actual, con prioridad máxima. Acá se ve si arma el guion, si un bot la toma y si el video sale. El texto pegado no se reescribe.' : 'Todavía no se envió. El botón Enviar, en la primera pestaña, pone la noticia cruda primera en la cola. Este panel no le pide otro JSON a la IA.'}</p>
         <div class="row-actions">
-            ${prod ? '' : '<button class="btn-primary" type="button" id="send-prod">Enviar a producción</button>'}
             ${canReprocess ? '<button class="btn" type="button" id="reprocess">Reprocesar</button>' : ''}
             <button class="btn" type="button" id="refresh-prod">Actualizar estado</button>
         </div>
@@ -717,7 +784,8 @@ function statsPanel() {
 
 function bindPanel() {
     const tab = state.editor.tab;
-    if (tab === 'texto') {
+    if (tab === 'enviar') bindSendSheet();
+    if (tab === 'texto' || tab === 'enviar') {
         const button = document.getElementById('paste-text');
         if (button) button.onclick = pasteText;
     }
@@ -733,11 +801,7 @@ function bindPanel() {
         };
     }
     if (tab === 'fuentes') bindSources();
-    if (tab === 'imagenes' || tab === 'videos') bindMedia();
-    if (tab === 'ia') {
-        const button = document.getElementById('run-ai');
-        if (button) button.onclick = runAi;
-    }
+    if (tab === 'imagenes' || tab === 'videos' || tab === 'audios') bindMedia();
     if (tab === 'produccion') bindProduction();
     if (tab === 'estadisticas') bindYoutube();
     if (tab === 'historial') loadHistory();
@@ -782,6 +846,126 @@ function bindSources() {
     });
 }
 
+function bindSendSheet() {
+    const form = document.getElementById('quick-source');
+    if (form) form.onsubmit = async (event) => {
+        event.preventDefault();
+        await flushDescriptions();
+        const created = await addQuickSource(form);
+        if (created) await reloadDossier();
+    };
+    const image = document.getElementById('image-input');
+    if (image) image.onchange = () => uploadFiles([...image.files]);
+    const video = document.getElementById('video-input');
+    if (video) video.onchange = () => uploadFiles([...video.files]);
+    const audio = document.getElementById('audio-input');
+    if (audio) audio.onchange = () => uploadFiles([...audio.files]);
+    document.querySelectorAll('[data-sin-sonido]').forEach((box) => {
+        box.onchange = () => setSinSonido(box.closest('[data-asset]').dataset.asset, box.checked);
+    });
+    const send = document.getElementById('send-prod');
+    if (send) send.onclick = () => enviarCrudo();
+}
+
+async function addQuickSource(form) {
+    const id = await ensureId();
+    if (!id) return null;
+    const data = Object.fromEntries(new FormData(form).entries());
+    if (!String(data.medio || '').trim() && !String(data.url || '').trim()) return null;
+    const primera = state.editor.dossier.fuentes.length === 0;
+    const res = await api(`/investigaciones/${id}/fuentes`, {
+        method: 'POST',
+        body: {
+            medio: data.medio,
+            url: data.url,
+            marca: primera ? 'principal' : 'secundaria',
+            tipo: 'medio',
+            verificacion: 'pendiente'
+        }
+    });
+    if (!res.ok) {
+        toast(res.data.error, 'bad');
+        return null;
+    }
+    state.editor.dossier.fuentes.push(res.data);
+    form.reset();
+    return res.data;
+}
+
+async function flushDescriptions() {
+    const jobs = [];
+    document.querySelectorAll('#panel [data-asset]').forEach((card) => {
+        const descripcion = card.querySelector('[data-m="descripcion"]');
+        if (!descripcion) return;
+        jobs.push(api(`/archivos/${card.dataset.asset}`, { method: 'PATCH', body: { descripcion: descripcion.value } }).then((res) => {
+            if (!res.ok) return;
+            const item = state.editor.dossier.archivos.find((entry) => String(entry._id) === String(card.dataset.asset));
+            if (item) item.descripcion = descripcion.value;
+        }));
+    });
+    document.querySelectorAll('#panel [data-source]').forEach((card) => {
+        const body = sourceBody(card);
+        jobs.push(api(`/fuentes/${card.dataset.source}`, { method: 'PATCH', body }).then((res) => {
+            if (res.ok) replaceById(state.editor.dossier.fuentes, res.data);
+        }));
+    });
+    await Promise.all(jobs);
+}
+
+function faltantesLocales() {
+    const inv = state.editor.dossier.investigacion;
+    const faltan = [];
+    if (!(inv.titulo || '').trim()) faltan.push('el título original');
+    if ((inv.textoRecopilado || '').trim().length < 40) faltan.push('el cuerpo original');
+    const fuentes = (state.editor.dossier.fuentes || []).filter((item) => item.marca !== 'descartada' && (item.medio || item.url));
+    if (!fuentes.length) faltan.push('una fuente');
+    const vivos = (state.editor.dossier.archivos || []).filter((item) => !item.eliminadoEn);
+    const imagenes = vivos.filter((item) => item.tipo === 'imagen');
+    const videos = vivos.filter((item) => item.tipo === 'video');
+    const audios = vivos.filter((item) => item.tipo === 'audio');
+    if (!imagenes.length) faltan.push('una imagen');
+    const videosPropios = videos.filter((item) => !item.esDerivado);
+    if (!videosPropios.length) faltan.push('un video');
+    if (imagenes.some((item) => !(item.descripcion || '').trim())) faltan.push('la descripción de cada imagen');
+    if (videosPropios.some((item) => !(item.descripcion || '').trim())) faltan.push('la descripción de cada video');
+    if (audios.filter((item) => !item.esDerivado).some((item) => !(item.descripcion || '').trim())) faltan.push('la descripción de cada audio');
+    return faltan;
+}
+
+async function enviarCrudo() {
+    const form = document.getElementById('quick-source');
+    if (form) await addQuickSource(form);
+    await flushDescriptions();
+    const saved = await persist(true);
+    if (!saved.ok || !state.editor.dossier.investigacion._id) return;
+    const faltan = faltantesLocales();
+    if (faltan.length) return toast(`Falta ${faltan.join(', ')}.`, 'bad');
+    sendProduction(false);
+}
+
+async function setSinSonido(assetId, checked) {
+    const card = document.querySelector(`[data-asset="${assetId}"]`);
+    const descripcion = card && card.querySelector('[data-m="descripcion"]');
+    const body = { sinSonido: checked };
+    if (descripcion) body.descripcion = descripcion.value;
+    const res = await api(`/archivos/${assetId}`, { method: 'PATCH', body });
+    if (!res.ok) return toast(res.data.error, 'bad');
+    const item = state.editor.dossier.archivos.find((entry) => String(entry._id) === String(assetId));
+    if (item) item.sinSonido = checked;
+    const video = document.querySelector(`[data-asset="${assetId}"] video`);
+    if (video) video.muted = checked;
+    if (!checked) return toast('El video conserva el sonido.');
+    toast('Sin sonido. El archivo original queda igual.');
+    if (!item || !item.rutaRelativa || !(item.duracionSeg > 0.4)) return;
+    const fin = Math.min(item.duracionSeg - 0.05, 1800);
+    const job = await api(`/archivos/${assetId}/editar`, {
+        method: 'POST',
+        body: { inicio: 0, fin, silenciar: true, aspecto: '16:9', zoom: 1 }
+    });
+    if (!job.ok) return toast(job.data.error, 'bad');
+    toast('Se está guardando una copia muda.');
+}
+
 function sourceBody(card) {
     const body = {};
     card.querySelectorAll('[data-s]').forEach((input) => { body[input.dataset.s] = input.value; });
@@ -823,6 +1007,8 @@ function bindMedia() {
         if (up) up.onclick = () => moveAsset(card.dataset.asset, -1);
         if (down) down.onclick = () => moveAsset(card.dataset.asset, 1);
         bindPlayer(card);
+        const mute = card.querySelector('[data-sin-sonido]');
+        if (mute) mute.onchange = () => setSinSonido(card.dataset.asset, mute.checked);
         card.querySelectorAll('[data-del-clip]').forEach((button) => {
             button.onclick = async () => {
                 const res = await api(`/fragmentos/${button.dataset.delClip}`, { method: 'DELETE' });
@@ -931,6 +1117,7 @@ async function moveAsset(id, direction) {
 
 async function uploadFiles(files) {
     if (!files || !files.length) return;
+    await flushDescriptions();
     const id = await ensureId();
     if (!id) return;
     const form = new FormData();
@@ -1018,15 +1205,17 @@ function bindProduction() {
 }
 
 function sendProduction(reprocess) {
-    confirmText(reprocess ? 'Reprocesar' : 'Enviar a producción', 'Se crea una noticia en el sistema actual y entra en la cola de video. El expediente original no se pisa. Escribí ENVIAR para confirmar.', 'ENVIAR', async () => {
+    const go = async () => {
         const id = await ensureId();
         if (!id) return;
         const path = reprocess ? `/investigaciones/${id}/reprocesar` : `/investigaciones/${id}/produccion`;
         const res = await api(path, { method: 'POST', body: { confirmar: true, reproceso: reprocess } });
         if (!res.ok) return toast(res.data.error, 'bad');
-        toast('Enviada al circuito de producción');
+        toast(reprocess ? 'Volvió a entrar en la cola' : 'En la cola, con prioridad máxima');
         await reloadDossier();
-    });
+    };
+    if (!reprocess) return go();
+    confirmText('Reprocesar', 'Se vuelve a mandar la misma noticia cruda a la cola. Escribí ENVIAR para confirmar.', 'ENVIAR', go);
 }
 
 function bindYoutube() {
@@ -1190,7 +1379,7 @@ async function viewLibrary(query, generation) {
     if (!res.ok) { view.innerHTML = `<p class="empty">${esc(res.data.error)}</p>`; return; }
     view.innerHTML = `<p class="kicker">Archivo</p><h1>Biblioteca</h1>
         <form class="filters" id="lib-filters">
-            <select name="tipo"><option value="">Todo</option><option value="imagen">Imágenes</option><option value="video">Videos</option></select>
+            <select name="tipo"><option value="">Todo</option><option value="imagen">Imágenes</option><option value="video">Videos</option><option value="audio">Audios</option></select>
             <select name="pais">${selectOptions(state.catalogo.paises, query.get('pais'), 'País')}</select>
             <select name="categoria">${selectOptions(state.catalogo.categorias, query.get('categoria'), 'Categoría')}</select>
             <select name="derechos">${selectOptions(state.catalogo.derechos, query.get('derechos'), 'Derechos')}</select>
