@@ -9,11 +9,11 @@ Módulo nuevo, montado solo en `/working`. El circuito viejo de noticias, bots, 
 - `package.json`: la suite de pruebas también corre `tests/test_working_module.js`.
 - `.gitignore`: ignora `storage/working/` y `uploads/working-public/`.
 
-No se modificaron `syncController`, `articleController`, `geminiClient`, el modelo `Article` ni las rutas `/api/articles`.
+No se modificaron `articleController` ni las rutas `/api/articles`. `syncController` y `geminiClient` solo cambian en dos puntos: la carga manual mete su material en el JSON de escenas, y la bajada de YouTube descarta las instrucciones de formato si el modelo las repite. Una noticia que llega por la API sigue el mismo prompt y los mismos tipos de escena.
 
 ## Envío
 
-El botón Enviar no le pide otro análisis en JSON a la IA de este panel. Guarda el título, el cuerpo, la fuente y las descripciones de imágenes, videos y audios, y crea un artículo pendiente con `prioridadCola: 1`. El despachador de videos largos ordena por ese campo y después por fecha, así que la carga manual pasa adelante de las noticias que llegan por la API. El despachador sigue armando las escenas y llamando a los bots como siempre.
+El botón Enviar no le pide otro análisis en JSON a la IA de este panel. Guarda el título, el cuerpo, la fuente y las descripciones de imágenes, videos y audios, y crea un artículo pendiente con `prioridadCola: 1`. El despachador de videos largos ordena por ese campo y después por fecha, así que la carga manual pasa adelante de las noticias que llegan por la API. El despachador sigue armando las escenas y llamando a los bots. La diferencia es el contenido del JSON cuando el artículo es manual.
 
 No hay una billetera, ni un descuento del 10 %, ni un crédito de 0,25 $ en este backend. Los ingresos que se pueden ver son los estimados de YouTube del video asociado, cuando hay tokens.
 
@@ -21,7 +21,17 @@ No hay una billetera, ni un descuento del 10 %, ni un crédito de 0,25 $ en este
 
 Working no llama funciones internas del worker. Cuando se confirma el envío, crea un `Article` con el contrato que el despachador ya entiende: `titulo`, `descripcion`, `imagen`, `articuloGenerado`, `categoria`, `pais`, `sitio`, `enlaceOriginal`, `videoProcessingStatus: pending`.
 
-El texto pegado en el expediente no se copia encima. `articuloGenerado` es la noticia redactada por la IA, o el texto recopilado si todavía no hay análisis. El expediente original queda en `working_investigations`.
+El texto pegado en el expediente es el que se manda. `articuloGenerado` lleva el cuerpo original y, al final, las fuentes y las descripciones de imágenes, videos y audios. El expediente original queda en `working_investigations`.
+
+## Escenas de una carga manual
+
+Solo si `prioridadCola` es exactamente 1, el despachador lee los archivos de esa investigación y se los pasa al director de escenas. Cada imagen y cada video subido entra en el JSON: la imagen en `image_url`, el video en `video_url`, con `material_tipo`, `material_uso` (`completo` o `fragmento`, según la descripción), `material_descripcion` y `sin_sonido`. El `type` sigue siendo uno de los que el bot ya renderiza (`body`, `intro`, `pexels`, `mapa`, `ad_video`, `ad_mencion`). Un enlace de YouTube, TikTok o Facebook queda como referencia y no se manda como archivo. El catálogo también viaja en `material_original`.
+
+El bot actual muestra las imágenes y todavía no reproduce `video_url`. El relato ya puede decir que se ve el video completo cuando la descripción lo pide. La reproducción de ese archivo es el paso siguiente, en el bot.
+
+## Descripción y comentario de YouTube
+
+La bajada y el primer comentario se arman como siempre: la IA redacta el titular, el desarrollo, los hashtags y las preguntas, y el servidor agrega los bloques fijos de la app y de la comunidad. Si el modelo devuelve las reglas del formato, en español o en inglés, esas líneas se descartan. La descripción cae al texto de la noticia y el comentario no publica las instrucciones. Una pregunta concreta alcanza para no dejar el comentario solo con la invitación fija. Esto vale para la carga manual y para la noticia que llega por la API.
 
 La imagen que viaja al bot tiene que estar marcada como autorizada, con licencia o con uso condicionado. Un enlace de TikTok, YouTube o Facebook se guarda como referencia y no se descarga.
 

@@ -208,6 +208,21 @@ async function run() {
     assert.strictEqual(article.articuloGenerado.includes(pasted), true);
     assert.strictEqual(article.articuloGenerado.includes('Diario de prueba'), true);
     assert.strictEqual(article.articuloGenerado.trim().startsWith('{'), false);
+    const { catalogoParaArticulo } = require('../working/services/materialEscenas');
+    const { integrarMaterial } = require('../utils/materialEscenas');
+    const catalogo = await catalogoParaArticulo(article._id, article.imagen);
+    const foto = catalogo.find((item) => item.tipo === 'imagen' && !item.referencia);
+    const toma = catalogo.find((item) => item.tipo === 'video' && !item.referencia);
+    const referencia = catalogo.find((item) => item.referencia);
+    assert.ok(foto && foto.url.includes('/uploads/working-public/'), JSON.stringify(catalogo));
+    assert.ok(toma && toma.url.endsWith('.mp4'), JSON.stringify(catalogo));
+    assert.ok(referencia && referencia.url.includes('youtube.com'));
+    assert.strictEqual(catalogo.filter((item) => item.tipo === 'video' && !item.referencia).length, 1);
+    const armado = integrarMaterial({
+        scenes: [{ type: 'body', image_url: article.imagen, text: 'El puente sigue cortado y el tránsito fue desviado por las calles laterales de la zona.' }]
+    }, catalogo, article.imagen);
+    assert.ok(armado.scenes.some((escena) => escena.video_url === toma.url && escena.type === 'body' && escena.image_url));
+    assert.strictEqual(armado.scenes.some((escena) => String(escena.video_url || '').includes('youtube.com')), false);
     const apiArticle = await Article.create({
         titulo: 'Noticia de la API',
         descripcion: 'Llegó por la API y no debe pasar adelante de la carga manual.',

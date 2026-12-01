@@ -174,6 +174,134 @@ async function testPure() {
     const sync = fs.readFileSync(path.join(__dirname, '..', 'controllers', 'syncController.js'), 'utf8');
     assert.strictEqual(sync.includes('exports.createManualArticle'), true);
     assert.strictEqual(sync.includes('exports.startNewsWorker'), true);
+    assert.strictEqual(sync.includes('esCargaManual(fresh)'), true);
+
+    const material = require('../utils/materialEscenas');
+    const { armarDescripcionYComentario, textoNoticiaPublica } = require('../utils/geminiClient');
+    assert.strictEqual(material.esCargaManual({ prioridadCola: 1 }), true);
+    assert.strictEqual(material.esCargaManual({}), false);
+    assert.strictEqual(material.esCargaManual({ prioridadCola: null }), false);
+    assert.strictEqual(material.esCargaManual({ prioridadCola: 0 }), false);
+    assert.strictEqual(material.usoDesdeDescripcion('video completo de la nota, sin cortar'), 'completo');
+    assert.strictEqual(material.usoDesdeDescripcion('el momento en que llega el móvil'), 'fragmento');
+    assert.strictEqual(material.bloqueMaterial([]), '');
+    assert.strictEqual(material.bloqueMaterial(null), '');
+    for (const frase of [material.TEXTO_IMAGEN, material.TEXTO_COMPLETO, material.TEXTO_FRAGMENTO]) {
+        const palabras = frase.split(/\s+/).filter(Boolean).length;
+        assert.ok(palabras >= 19 && palabras <= 24, frase);
+    }
+
+    const noticia = 'El ministro confirmó que la ruta sigue cerrada en Encarnación después del temporal. Los vecinos esperan el informe oficial.';
+    const conApéndice = `${noticia}\n\nFuentes\n1. Diario de prueba.\n\nImágenes\n1. Foto del puente.\n\nVideos\n1. Video completo de la nota.`;
+    assert.strictEqual(textoNoticiaPublica(conApéndice), noticia);
+    const desarrolloValido = 'El ministro de Obras confirmó que la ruta sigue cerrada en Encarnación después del temporal del domingo. Los vecinos de la zona esperan el informe oficial antes de volver a circular. El municipio dijo que el desvío sigue por calles laterales y que no hay una hora de reapertura.';
+    const bien = armarDescripcionYComentario({
+        titulo: 'Ruta cerrada en Encarnación',
+        textoReal: 'TEXTO REAL DISTINTO QUE NO DEBE REEMPLAZAR UN DESARROLLO VALIDO DE LA NOTICIA.',
+        titular: 'Ruta cortada en Encarnación tras el temporal',
+        desarrollo: desarrolloValido,
+        hashtags: ['#Encarnacion', '#Paraguay', '#2026'],
+        debate: 'El cierre deja a los vecinos sin una fecha clara.\n\n¿Hasta cuándo va a mantener el ministerio la ruta cerrada en Encarnación?'
+    });
+    assert.ok(bien.youtube_description.includes('Ruta cortada en Encarnación'));
+    assert.ok(bien.youtube_description.includes('ministro de Obras'));
+    assert.ok(bien.youtube_description.includes('#Encarnacion'));
+    assert.ok(bien.youtube_description.includes('#2026'));
+    assert.ok(bien.youtube_description.includes('NOTICIA COMPLETA Y CON MÁS DETALLES'));
+    assert.strictEqual(bien.youtube_description.includes('TEXTO REAL DISTINTO'), false);
+    assert.ok(bien.comentario.includes('¿Hasta cuándo va a mantener el ministerio'));
+    assert.ok(bien.comentario.includes('¡Queremos conocer tu opinión!'));
+
+    const mal = armarDescripcionYComentario({
+        titulo: 'Ruta cerrada en Encarnación',
+        textoReal: noticia,
+        titular: 'One line, max 90 chars.',
+        desarrollo: '3-5 short paragraphs, separated by blank lines. Between 700 and 1400 characters. No bullets/hashtags.',
+        hashtags: ['6-10', 'tags', '#NoticiasLAT'],
+        debate: 'Devolvé únicamente el debate.\nProhibido: inventar datos.'
+    });
+    assert.ok(mal.youtube_description.includes('Encarnación'));
+    assert.ok(mal.youtube_description.includes(noticia.slice(0, 40)));
+    assert.strictEqual(/max 90/i.test(mal.youtube_description), false);
+    assert.strictEqual(mal.youtube_description.includes('1400 characters'), false);
+    assert.strictEqual(mal.youtube_description.includes('No bullets'), false);
+    assert.strictEqual(mal.youtube_description.includes('#610'), false);
+    assert.strictEqual(mal.youtube_description.includes('#tags'), false);
+    const soloNumero = armarDescripcionYComentario({
+        titulo: 'Ruta cerrada en Encarnación',
+        textoReal: noticia,
+        titular: 'Ruta cortada en Encarnación tras el temporal',
+        desarrollo: desarrolloValido,
+        hashtags: ['#610'],
+        debate: '¿Hasta cuándo va a mantener el ministerio la ruta cerrada en Encarnación?'
+    });
+    assert.strictEqual(soloNumero.youtube_description.includes('#610'), false);
+    const reglaHashtag = armarDescripcionYComentario({
+        titulo: 'Ruta cerrada en Encarnación',
+        textoReal: noticia,
+        titular: 'Ruta cortada en Encarnación tras el temporal',
+        desarrollo: desarrolloValido,
+        hashtags: 'Entre 6 y 10 hashtags en una sola línea, sin repetir.',
+        debate: '¿Hasta cuándo va a mantener el ministerio la ruta cerrada en Encarnación?'
+    });
+    assert.strictEqual(reglaHashtag.youtube_description.includes('#Entre'), false);
+    assert.strictEqual(reglaHashtag.youtube_description.includes('#hashtags'), false);
+    assert.ok(reglaHashtag.youtube_description.includes('#NoticiasLAT'));
+    const conAnio = armarDescripcionYComentario({
+        titulo: 'Ruta cerrada en Encarnación',
+        textoReal: noticia,
+        titular: 'Ruta cortada en Encarnación tras el temporal',
+        desarrollo: desarrolloValido,
+        hashtags: ['#Paraguay', '#10'],
+        debate: '¿Hasta cuándo va a mantener el ministerio la ruta cerrada en Encarnación?'
+    });
+    assert.ok(conAnio.youtube_description.includes('#Paraguay'));
+    assert.ok(conAnio.youtube_description.includes('#10'));
+    assert.ok(mal.youtube_description.includes('#NoticiasLAT'));
+    assert.strictEqual(mal.comentario.includes('Devolvé únicamente'), false);
+    assert.strictEqual(mal.comentario.includes('Prohibido:'), false);
+    assert.ok(mal.comentario.includes('¡Queremos conocer tu opinión!'));
+    assert.ok(mal.comentario.includes('Abrimos el debate'));
+
+    const unaPregunta = armarDescripcionYComentario({
+        titulo: 'Ruta cerrada en Encarnación',
+        textoReal: noticia,
+        titular: 'Ruta cortada en Encarnación tras el temporal',
+        desarrollo: desarrolloValido,
+        hashtags: ['#Encarnacion'],
+        debate: '¿Hasta cuándo va a mantener el ministerio la ruta cerrada en Encarnación?'
+    });
+    assert.ok(unaPregunta.comentario.includes('¿Hasta cuándo va a mantener el ministerio'));
+
+    const guion = material.integrarMaterial({
+        scenes: [{ type: 'body', image_url: 'https://api.noticias.lat/portada.jpg', text: 'El relato de la noticia sigue con la imagen principal mientras se prepara el material.' }]
+    }, [
+        { tipo: 'imagen', url: 'https://api.noticias.lat/uploads/working-public/foto.jpg', descripcion: 'Foto del puente', referencia: false },
+        { tipo: 'video', url: 'https://api.noticias.lat/uploads/working-public/toma.mp4', descripcion: 'Video completo de la nota, sin cortar', sinSonido: true, referencia: false },
+        { tipo: 'video', url: 'https://www.youtube.com/watch?v=dQw4w9WgXcQ', descripcion: 'Referencia, no descargar', referencia: true },
+        { tipo: 'audio', url: 'https://api.noticias.lat/uploads/working-public/nota.mp3', descripcion: 'Audio del parte', referencia: false }
+    ], 'https://api.noticias.lat/portada.jpg');
+    const video = guion.scenes.find((escena) => escena.video_url && escena.video_url.endsWith('.mp4'));
+    assert.ok(video);
+    assert.strictEqual(video.type, 'body');
+    assert.strictEqual(video.image_url, 'https://api.noticias.lat/portada.jpg');
+    assert.strictEqual(video.material_uso, 'completo');
+    assert.strictEqual(video.sin_sonido, true);
+    assert.ok(video.text.toLowerCase().includes('video completo'));
+    assert.ok(guion.scenes.some((escena) => escena.image_url && escena.image_url.endsWith('foto.jpg')));
+    assert.ok(guion.scenes.some((escena) => escena.audio_url && escena.audio_url.endsWith('.mp3')));
+    assert.strictEqual(guion.scenes.some((escena) => String(escena.video_url || '').includes('youtube.com')), false);
+    assert.strictEqual(guion.material_original.length, 4);
+
+    const raro = material.integrarMaterial({
+        scenes: [{ type: 'video_original', video_url: 'https://api.noticias.lat/uploads/working-public/toma.mp4', text: 'Ahora se ve el registro.' }]
+    }, [
+        { tipo: 'video', url: 'https://api.noticias.lat/uploads/working-public/toma.mp4', descripcion: 'Un tramo del móvil', referencia: false }
+    ], 'https://api.noticias.lat/portada.jpg');
+    assert.strictEqual(raro.scenes[0].type, 'body');
+    assert.strictEqual(raro.scenes[0].image_url, 'https://api.noticias.lat/portada.jpg');
+    assert.strictEqual(raro.scenes[0].video_url.endsWith('.mp4'), true);
+    assert.strictEqual(raro.scenes[0].material_uso, 'fragmento');
 }
 
 async function testFfmpeg() {

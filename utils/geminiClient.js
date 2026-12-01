@@ -3,6 +3,7 @@ require('dotenv').config();
 const { GoogleGenerativeAI, HarmCategory, HarmBlockThreshold } = require("@google/generative-ai");
 const axios = require('axios');
 const cheerio = require('cheerio');
+const { bloqueMaterial, integrarMaterial } = require('./materialEscenas');
 
 // ============================================================================
 // 🔐 GESTIÓN DE CLAVES ROTATIVAS (MULTI-CUENTA INDIVIDUAL)
@@ -440,12 +441,44 @@ function limpiarTextoIa(texto) {
         .trim();
 }
 
+function esInstruccionDeFormato(texto) {
+    const t = String(texto || "").replace(/\s+/g, " ").trim().toLowerCase();
+    if (!t) return false;
+    const marcas = [
+        "max 90 char",
+        "máximo 90 caracter",
+        "maximo 90 caracter",
+        "one line, max",
+        "una sola línea, máximo",
+        "una sola linea, maximo",
+        "3-5 short paragraph",
+        "3 y 5 párrafos",
+        "3 y 5 parrafos",
+        "700 and 1400",
+        "700 y 1400 caracter",
+        "no bullets",
+        "sin viñetas ni hashtag",
+        "sin vinietas ni hashtag",
+        "descripción optimizada",
+        "descripcion optimizada",
+        "devolvé únicamente",
+        "devolve unicamente",
+        "sin markdown",
+        "short paragraphs, separated by blank",
+        "6-10 hashtag",
+        "entre 6 y 10 hashtag",
+        "tag1",
+        "tag2"
+    ];
+    return marcas.some((marca) => t.includes(marca));
+}
+
 function limpiarDesarrollo(texto) {
     const pitch = /FORO DE LOS MIEMBROS|LOS QUE AYUDAN|Descarg[aá] (nuestra aplicaci[oó]n|la app)|NOTICIA COMPLETA Y CON MÁS DETALLES|perfil de YouTube, suscribite/i;
     return limpiarTextoIa(texto)
         .split(/\n{2,}/)
         .map(parrafo => parrafo.trim())
-        .filter(parrafo => parrafo && !pitch.test(parrafo) && !/^(#\S+\s*)+$/.test(parrafo))
+        .filter(parrafo => parrafo && !pitch.test(parrafo) && !esInstruccionDeFormato(parrafo) && !/^(#\S+\s*)+$/.test(parrafo))
         .join("\n\n")
         .trim();
 }
@@ -453,7 +486,7 @@ function limpiarDesarrollo(texto) {
 function limpiarTitular(texto, tituloNoticia) {
     const linea = (limpiarTextoIa(texto).split("\n").find(l => l.trim()) || "").trim();
     const generico = /UNA DECISIÓN QUE PODRÍA CAMBIAR EL ESCENARIO|ACTUALIDAD INTERNACIONAL: UNA DECISIÓN/i;
-    if (!linea || generico.test(linea)) {
+    if (!linea || generico.test(linea) || esInstruccionDeFormato(linea)) {
         const real = String(tituloNoticia || "").replace(/\s+/g, " ").trim();
         if (!real) return "";
         return real.length > 110 ? `${real.slice(0, 107).trim()}…` : real;
@@ -474,12 +507,19 @@ function debateValido(texto, titulo) {
     let t = limpiarTextoIa(texto).replace(/Noticias\.lat/gi, "Noticias LAT");
     t = t.replace(/\[(TITULAR|DESARROLLO|HASHTAGS|DEBATE|FIN)\]/gi, "").trim();
     if (!t) return "";
-    if (/qu[eé] lectura hac[eé]s de lo que ocurri[oó]/i.test(t)) return "";
-    if (/Devolvé únicamente|Prohibido:/i.test(t)) return "";
     const tituloNorm = String(titulo || "").replace(/\s+/g, " ").trim().toLowerCase();
-    const plano = t.replace(/\s+/g, " ").toLowerCase();
-    if (tituloNorm.length > 20 && plano.includes(tituloNorm)) return "";
-    if ((t.match(/\?/g) || []).length < 2) return "";
+    const lineas = t.split(/\n+/).map(linea => linea.trim()).filter((linea) => {
+        if (!linea) return false;
+        if (esInstruccionDeFormato(linea)) return false;
+        if (/Devolvé únicamente|Prohibido:/i.test(linea)) return false;
+        if (/qu[eé] lectura hac[eé]s de lo que ocurri[oó]/i.test(linea)) return false;
+        if (/^¿?\s*qu[eé] opin[aá]s\s*\??$/i.test(linea)) return false;
+        if (tituloNorm.length > 20 && linea.replace(/\s+/g, " ").toLowerCase() === tituloNorm) return false;
+        return true;
+    });
+    t = lineas.join("\n\n").trim();
+    if (!t) return "";
+    if ((t.match(/\?/g) || []).length < 1 || t.length < 40) return "";
     if (t.length > 850) {
         const corte = t.slice(0, 850);
         const ultimo = corte.lastIndexOf("?");
@@ -516,6 +556,36 @@ function normalizarHashtags(lista, esShort) {
         salida.push(tag);
     }
     return salida;
+}
+
+function depurarHashtags(lista, esShort) {
+    const crudo = (Array.isArray(lista) ? lista : [lista]).join(" ");
+    if (esInstruccionDeFormato(crudo)) return normalizarHashtags([], esShort);
+    const tags = normalizarHashtags(lista, esShort);
+    const basura = new Set(["#tag", "#tags", "#tag1", "#tag2", "#hashtag", "#hashtags"]);
+    const especificos = tags.filter((tag) => {
+        const key = tag.toLowerCase();
+        return key !== "#noticiaslat" && key !== "#shorts";
+    });
+    const hayReal = especificos.some((tag) => !basura.has(tag.toLowerCase()) && !/^#\d{1,3}$/.test(tag));
+    const sospechoso = !hayReal || /\b(tag\d*|tags|hashtags?)\b/i.test(crudo) || /6\s*[-–a]\s*10/.test(crudo);
+    return tags.filter((tag) => {
+        const key = tag.toLowerCase();
+        if (basura.has(key)) return false;
+        if (sospechoso && /^#\d{1,3}$/.test(key)) return false;
+        return true;
+    });
+}
+
+function textoNoticiaPublica(texto) {
+    const t = String(texto || "");
+    const marcas = ["\n\nFuentes\n", "\n\nImágenes\n", "\n\nVideos\n", "\n\nAudios\n"];
+    let corte = t.length;
+    for (const marca of marcas) {
+        const i = t.indexOf(marca);
+        if (i >= 0 && i < corte) corte = i;
+    }
+    return t.slice(0, corte).trim();
 }
 
 function recortarTextoReal(texto, max) {
@@ -602,7 +672,7 @@ function componerDescripcion({ titular, desarrollo, hashtags }) {
 }
 
 function armarDescripcionYComentario(piezas) {
-    const hashtags = normalizarHashtags(piezas.hashtags, piezas.esShort);
+    const hashtags = depurarHashtags(piezas.hashtags, piezas.esShort);
     const titular = limpiarTitular(piezas.titular, piezas.titulo);
     let desarrollo = limpiarDesarrollo(piezas.desarrollo);
     if (desarrollo.length < 80) {
@@ -674,6 +744,7 @@ REGLAS:
 - No escribas saludos, enlaces, ni invitaciones a la app o a ser miembro.
 - No escribas "Noticias.lat" con punto.
 - Español claro, con los nombres, instituciones, lugares y el acontecimiento escritos de forma natural.
+- No copies estas reglas ni las traduzcas. Si una sección repite el formato, se descarta y se publica el texto de la noticia.
 
 EL DEBATE TIENE QUE SALIR DE HABER LEÍDO LA NOTICIA.
 - Abrí con una frase corta que nombre el conflicto real que el texto deja abierto. No des un veredicto.
@@ -703,7 +774,7 @@ NOTICIA:
 ${contexto}
 """
 
-Devolvé solo el debate, sin markdown y sin hablar de la app ni de miembros:
+Devolvé solo el debate, sin markdown y sin hablar de la app ni de miembros. No copies estas instrucciones. Cada pregunta tiene que salir de la noticia:
 una frase con el conflicto que sí está en el texto, sin veredicto y sin inventar datos.
 
 ¿Pregunta concreta con un nombre, institución o hecho de la noticia?
@@ -714,9 +785,10 @@ Prohibido: repetir el título, "qué lectura hacés de lo que ocurrió" y "qué 
 }
 
 async function construirTextosYoutube(titulo, textoLargo, _articleId, opciones = {}) {
+    const noticia = textoNoticiaPublica(textoLargo);
     const piezas = {
         titulo,
-        textoReal: textoLargo,
+        textoReal: noticia,
         esShort: Boolean(opciones.esShort),
         titular: "",
         desarrollo: "",
@@ -725,7 +797,7 @@ async function construirTextosYoutube(titulo, textoLargo, _articleId, opciones =
     };
 
     const tituloSeguro = String(titulo || "").replace(/"/g, "'").slice(0, 300);
-    const contexto = String(textoLargo || "").substring(0, 12000);
+    const contexto = noticia.substring(0, 12000);
 
     try {
         const copys = parsearCopys(await generateContentWithRetry(promptCopys(tituloSeguro, contexto)));
@@ -753,10 +825,13 @@ async function construirTextosYoutube(titulo, textoLargo, _articleId, opciones =
     return textos;
 }
 
+exports.armarDescripcionYComentario = armarDescripcionYComentario;
+exports.textoNoticiaPublica = textoNoticiaPublica;
+
 // ============================================================================
 // CREADOR DE ESCENAS PARA VIDEOS HORIZONTALES LARGOS (DIRECTOR DE TV ESTRICTO)
 // ============================================================================
-exports.generateVideoScenesJSON = async (titulo, textoLargo, imagenPrincipal, articleId, adData = null) => {
+exports.generateVideoScenesJSON = async (titulo, textoLargo, imagenPrincipal, articleId, adData = null, material = null) => {
     const contexto = textoLargo.substring(0, 8000);
 
     // ==========================================
@@ -882,9 +957,12 @@ let adPrompt = "";
       ]
     }`;
 
+    const extraMaterial = bloqueMaterial(material);
+    const promptFinal = extraMaterial ? `${prompt}\n${extraMaterial}` : prompt;
+
     try {
         console.log(`  [Gemini Director] Convirtiendo texto largo a JSON de escenas estricto (Con soporte de Anuncios)...`);
-        let jsonText = await generateContentWithRetry(prompt);
+        let jsonText = await generateContentWithRetry(promptFinal);
                  
         jsonText = jsonText.replace(/\`\`\`json/gi, '').replace(/\`\`\`/g, '').trim();
                  
@@ -908,6 +986,9 @@ let adPrompt = "";
                     escena.text = escena.text.replace(/\n/g, ' ').replace(/\s+/g, ' ').trim();
                 }
             });
+        }
+        if (Array.isArray(material) && material.length) {
+            integrarMaterial(payloadParseado, material, imagenPrincipal);
         }
         return payloadParseado;
     } catch (error) {
