@@ -1,4 +1,5 @@
 node_modules/
 .env
 storage/working/
+storage/nl2/
 uploads/working-public/

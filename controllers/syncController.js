@@ -8,6 +8,7 @@ const Ad = require('../models/ad');
 const { generateArticleContent, generateVideoScenesJSON, generateSummaryWithGemini } = require('../utils/geminiClient');
 const { isOnceNews } = require('../utils/onceFilter');
 const { esCargaManual } = require('../utils/materialEscenas');
+const { legacyEditorialEnabled } = require('../noticiaslat/mode');
 const { VIDEO_POLL_MS, freeBotUrls } = require('../utils/longVideoBots');
 // ============================================================================
 // ⚙️ 1. CONFIGURACIÓN DE LA FLOTA DE BOTS (VIDEO WORKERS) 
@@ -696,7 +697,15 @@ exports.startNewsWorker = async () => {
 
     isNewsWorkerRunning = true;
     _startLongVideoDispatcher();
-    _runNewsWorker(); 
+    if (legacyEditorialEnabled()) {
+        _runNewsWorker();
+        return;
+    }
+    console.log('[News Worker] El flujo editorial automático anterior está en pausa. Produce Noticias.lat 2.0 (/noticiaslat). El despachador de videos largos sigue activo. Para volver al recolector de GNews y NewsData: NOTICIAS_LAT_PIPELINE=legacy.');
+    const zombieTimer = setInterval(() => {
+        _resetStuckVideos(false).catch((error) => console.error('[ZOMBIE CLEANER]', error.message));
+    }, 60 * 1000);
+    if (zombieTimer.unref) zombieTimer.unref();
 };
 
 async function _runNewsWorker() {
@@ -819,7 +828,10 @@ async function _runNewsWorker() {
 // ============================================================================
 
 exports.syncNewsAPIs = async (req, res) => {
-    // Endpoint para forzar la búsqueda manual desde el panel admin
+    if (!legacyEditorialEnabled()) {
+        require('../noticiaslat/radar').requestCycle();
+        return res.json({ message: 'LATAM RADAR disparado en segundo plano.', pipeline: 'v2' });
+    }
     runNewsAPIFetch();
     res.json({ message: "Búsqueda de noticias APIs disparada en segundo plano." });
 };

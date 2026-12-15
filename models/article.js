@@ -31,7 +31,7 @@ const ArticleSchema = new mongoose.Schema({
     videoProcessingStatus: { 
         type: String, 
         // ¡Agregamos los estados exclusivos para Shorts!
-        enum: ['pending', 'processing', 'complete', 'failed', 'pending_short', 'processing_short', 'rejected_policy', 'skipped_once'], 
+        enum: ['pending', 'processing', 'complete', 'failed', 'pending_short', 'processing_short', 'rejected_policy', 'skipped_once', 'tts_ready'], 
         default: 'pending', 
         index: true 
     },
@@ -51,7 +51,9 @@ const ArticleSchema = new mongoose.Schema({
     fecha: { type: Date, default: Date.now },
     // Solo lo escribe Noticias LAT Working. 1 = carga manual y sale primera.
     // Las noticias de la API no traen este campo y siguen en el orden de siempre.
-    prioridadCola: { type: Number }
+    prioridadCola: { type: Number },
+    // Lo escribe Noticias.lat 2.0. Las noticias anteriores no tienen este campo.
+    nl2Codigo: { type: String }
 }, { timestamps: true });
 
 
@@ -71,6 +73,7 @@ ArticleSchema.index({
 ArticleSchema.index({ sitio: 1, fecha: -1 });
 ArticleSchema.index({ pais: 1, fecha: -1 });
 ArticleSchema.index({ categoria: 1, fecha: -1 });
+ArticleSchema.index({ nl2Codigo: 1 }, { unique: true, sparse: true });
 
 // Exportamos el modelo
 module.exports = mongoose.model('Article', ArticleSchema);

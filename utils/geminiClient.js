@@ -1244,3 +1244,7 @@ RESUMEN FINAL:
         return null; // Retornamos null para que el controlador no guarde errores en la Base de Datos
     }
 };
+
+// La rotación de claves que ya usa el resto del sistema. Noticias.lat 2.0
+// escribe con su propio prompt y no cambia los prompts de este archivo.
+exports.completarConReintentos = generateContentWithRetry;
