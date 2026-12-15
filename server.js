@@ -73,6 +73,12 @@ app.use('/working', express.json({ limit: process.env.WORKING_JSON_LIMIT || '4mb
 app.use('/working', workingModule.router);
 workingModule.boot();
 
+// Noticias.lat 2.0: radar, panel de Grok y redacción. No cambia el contrato de /api.
+const noticiaslat = require('./noticiaslat');
+app.use('/noticiaslat', express.json({ limit: process.env.NL2_JSON_LIMIT || '2mb' }));
+app.use('/noticiaslat', noticiaslat.router);
+noticiaslat.boot();
+
 app.use(express.json());
 // Servir la carpeta uploads como estática para que se vean las imágenes de los miembros
 app.use('/uploads', express.static('uploads'));

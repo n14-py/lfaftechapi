@@ -1,0 +1,40 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Investigación · Noticias.lat</title>
+    <link rel="stylesheet" href="/noticiaslat/estaticos/styles.css">
+</head>
+<body>
+    <header class="top">
+        <div><strong>NOTICIAS.LAT</strong> <span>Investigación audiovisual</span></div>
+        <button class="ghost" id="salir" hidden>Salir</button>
+    </header>
+    <section id="login" class="main" style="max-width: 420px">
+        <div class="card">
+            <h2>Entrar</h2>
+            <p class="muted">Este panel es para el agente que investiga y entrega la carpeta de cada noticia.</p>
+            <label for="token">Token</label>
+            <input id="token" type="password" autocomplete="current-password">
+            <p><button id="entrar">Entrar</button></p>
+            <p id="login-error" class="error"></p>
+        </div>
+    </section>
+    <section id="app" class="layout" hidden>
+        <aside class="side">
+            <div class="stats" style="grid-template-columns: 1fr 1fr">
+                <div class="stat"><b id="n-pendientes">0</b><small>Pendientes</small></div>
+                <div class="stat"><b id="n-curso">0</b><small>En curso</small></div>
+                <div class="stat"><b id="n-listas">0</b><small>Con material</small></div>
+                <div class="stat"><b id="n-errores">0</b><small>Errores</small></div>
+            </div>
+            <div id="lista"></div>
+        </aside>
+        <main class="main" id="detalle">
+            <p class="muted">Elegí una noticia para ver el artículo original y reclamarla.</p>
+        </main>
+    </section>
+    <script src="/noticiaslat/estaticos/grok.js"></script>
+</body>
+</html>
