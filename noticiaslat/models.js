@@ -17,6 +17,10 @@ const eventSchema = new mongoose.Schema({
     scoreBreakdown: { type: Object, default: {} },
     scoreNotes: { type: Object, default: {} },
     veracityNote: { type: String, default: '' },
+    selectionBand: { type: String, default: '', index: true },
+    priority: { type: String, default: '' },
+    kind: { type: String, default: 'acontecimiento' },
+    parentEventId: { type: mongoose.Schema.Types.ObjectId, default: null, index: true },
     selectionReason: { type: String, default: '' },
     selectedDay: { type: String, default: '', index: true },
     context: { type: Object, default: {} },
@@ -99,7 +103,44 @@ const runSchema = new mongoose.Schema({
     clusters: { type: Number, default: 0 },
     selected: { type: Number, default: 0 },
     avisos: { type: [Object], default: [] },
-    capabilities: { type: Object, default: {} }
+    capabilities: { type: Object, default: {} },
+    bands: { type: Object, default: {} },
+    byCountry: { type: [Object], default: [] },
+    bySource: { type: [Object], default: [] }
+}, { timestamps: true });
+
+const feedSchema = new mongoose.Schema({
+    key: { type: String, required: true, unique: true, index: true },
+    name: { type: String, default: '' },
+    country: { type: String, default: '', index: true },
+    language: { type: String, default: 'es' },
+    url: { type: String, default: '' },
+    mediaType: { type: String, default: 'diario' },
+    categories: { type: [String], default: [] },
+    priority: { type: Number, default: 2 },
+    method: { type: String, default: 'rss', index: true },
+    active: { type: Boolean, default: true, index: true },
+    intervalMs: { type: Number, default: 30 * 60 * 1000 },
+    timeoutMs: { type: Number, default: 12000 },
+    system: { type: Boolean, default: false },
+    note: { type: String, default: '' },
+    lastQueryAt: { type: Date, default: null },
+    lastSuccessAt: { type: Date, default: null },
+    lastStatus: { type: String, default: '' },
+    lastError: { type: String, default: '' },
+    lastCount: { type: Number, default: 0 },
+    lastHash: { type: String, default: '' },
+    lastItems: { type: [Object], default: [] },
+    etag: { type: String, default: '' },
+    consecutiveFailures: { type: Number, default: 0 },
+    circuitOpenUntil: { type: Date, default: null },
+    recentErrors: { type: [Object], default: [] },
+    nextDueAt: { type: Date, default: null, index: true }
+}, { timestamps: true });
+
+const settingSchema = new mongoose.Schema({
+    _id: String,
+    values: { type: Object, default: {} }
 }, { timestamps: true });
 
 const errorSchema = new mongoose.Schema({
@@ -131,5 +172,7 @@ module.exports = {
     Run: model('Nl2Run', runSchema, 'nl2_runs'),
     Failure: model('Nl2Failure', errorSchema, 'nl2_errors'),
     Package: model('Nl2Package', packageSchema, 'nl2_packages'),
-    Counter: model('Nl2Counter', counterSchema, 'nl2_counters')
+    Counter: model('Nl2Counter', counterSchema, 'nl2_counters'),
+    Feed: model('Nl2Feed', feedSchema, 'nl2_feeds'),
+    Setting: model('Nl2Setting', settingSchema, 'nl2_settings')
 };

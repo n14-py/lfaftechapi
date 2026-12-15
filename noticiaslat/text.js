@@ -41,7 +41,11 @@ const CITIES = {
     managua: 'ni',
     'santo domingo': 'do',
     habana: 'cu',
-    'la habana': 'cu'
+    'la habana': 'cu',
+    madrid: 'es',
+    barcelona: 'es',
+    miami: 'us',
+    'san juan': 'pr'
 };
 
 const CITY_KEYS = Object.keys(CITIES).sort((a, b) => b.length - a.length);
@@ -51,7 +55,8 @@ const TOPIC_STEMS = [
     'incendio', 'apagon', 'dengue', 'explos', 'secuestro', 'asesin', 'homicid',
     'choque', 'accident', 'eleccion', 'balotaje', 'president', 'congreso', 'golpe',
     'protest', 'granizo', 'tornado', 'desliz', 'alud', 'futbol', 'mundial',
-    'seleccion', 'apag', 'evacu', 'desbord'
+    'seleccion', 'apag', 'evacu', 'desbord', 'emergenc', 'tsunami', 'fallec',
+    'operativ', 'crisis'
 ];
 
 const COUNTRY_ALIASES = [
@@ -60,7 +65,9 @@ const COUNTRY_ALIASES = [
     ['colombia', 'co'], ['venezuela', 've'], ['mexico', 'mx'], ['méxico', 'mx'],
     ['costa rica', 'cr'], ['cuba', 'cu'], ['guatemala', 'gt'], ['honduras', 'hn'],
     ['nicaragua', 'ni'], ['panama', 'pa'], ['panamá', 'pa'], ['el salvador', 'sv'],
-    ['republica dominicana', 'do'], ['república dominicana', 'do'], ['dominican republic', 'do']
+    ['republica dominicana', 'do'], ['república dominicana', 'do'], ['dominican republic', 'do'],
+    ['estados unidos', 'us'], ['united states', 'us'], ['puerto rico', 'pr'],
+    ['espana', 'es'], ['españa', 'es']
 ];
 
 function fold(value) {

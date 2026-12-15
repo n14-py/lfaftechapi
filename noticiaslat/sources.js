@@ -125,23 +125,11 @@ function normalizeX(payload) {
     })).filter(Boolean);
 }
 
-async function mapPool(items, limit, worker) {
-    const out = [];
-    let cursor = 0;
-    async function run() {
-        while (cursor < items.length) {
-            const index = cursor;
-            cursor += 1;
-            out[index] = await worker(items[index], index);
-        }
-    }
-    await Promise.all(Array.from({ length: Math.min(limit, items.length) }, run));
-    return out;
-}
-
 async function collect() {
-    const mentions = [];
-    const errors = [];
+    const { collectDue } = require('./feeds');
+    const due = await collectDue();
+    const mentions = [...due.mentions];
+    const errors = [...due.errors];
     const capabilities = {
         gdelt: true,
         rss: true,
@@ -152,43 +140,8 @@ async function collect() {
         x: Boolean(process.env.X_BEARER_TOKEN),
         tiktok: Boolean(process.env.TIKTOK_TRENDS_URL)
     };
-    const Parser = require('rss-parser');
-    const parser = new Parser({ timeout: 12000, headers: { 'User-Agent': 'NoticiasLatRadar/2.0' } });
-
-    await mapPool(GDELT_QUERIES, 2, async (query) => {
-        const url = `https://api.gdeltproject.org/api/v2/doc/doc?query=${encodeURIComponent(query)}&mode=ArtList&maxrecords=40&format=json&sort=DateDesc`;
-        try {
-            const { text } = await getText(url, { timeout: 20000, maxBytes: 2500000 });
-            const payload = JSON.parse(text);
-            mentions.push(...normalizeGdelt(payload));
-        } catch (error) {
-            errors.push({ source: 'gdelt', message: error.message });
-        }
-    });
-
-    await mapPool(FEEDS, 4, async (feed) => {
-        try {
-            const parsed = await parser.parseURL(feed.url);
-            mentions.push(...normalizeRss(parsed, feed));
-        } catch (error) {
-            errors.push({ source: feed.outlet, message: error.message });
-        }
-    });
-
-    const geos = [];
-    for (let i = 0; i < 6; i += 1) {
-        geos.push(TREND_GEOS[trendCursor % TREND_GEOS.length]);
-        trendCursor += 1;
-    }
-    await mapPool(geos, 3, async (geo) => {
-        const url = `https://trends.google.com/trends/trendingsearches/daily/rss?geo=${geo}`;
-        try {
-            const { text } = await getText(url, { timeout: 12000 });
-            mentions.push(...normalizeTrends(text, geo));
-        } catch (error) {
-            errors.push({ source: `trends:${geo}`, message: error.message });
-        }
-    });
+    const geos = [TREND_GEOS[trendCursor % TREND_GEOS.length]];
+    trendCursor += 1;
 
     if (capabilities.gnews) {
         const key = keys('GNEWS_API_KEY', 4)[0];
@@ -281,8 +234,6 @@ async function collect() {
         } catch (error) {
             errors.push({ source: 'tiktok', message: error.message });
         }
-    } else {
-        errors.push({ source: 'tiktok', message: 'Sin TIKTOK_TRENDS_URL. No se consulta Creative Center.' });
     }
 
     const seen = new Set();
@@ -292,9 +243,9 @@ async function collect() {
         if (seen.has(key)) continue;
         seen.add(key);
         unique.push(item);
-        if (unique.length >= 400) break;
+        if (unique.length >= 800) break;
     }
-    return { mentions: unique, errors, capabilities };
+    return { mentions: unique, errors, capabilities, bySource: due.bySource || [] };
 }
 
 module.exports = {

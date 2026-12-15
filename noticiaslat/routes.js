@@ -4,7 +4,7 @@ const os = require('os');
 const express = require('express');
 const multer = require('multer');
 const mongoose = require('mongoose');
-const { Event, Source, Asset, Run, Failure, Package, Upload } = require('./models');
+const { Event, Source, Asset, Run, Failure, Package, Upload, Feed } = require('./models');
 const { HttpError } = require('./errors');
 const { STATE_LABELS, METADATA_EXAMPLE, COUNTRIES, CATEGORIES } = require('./constants');
 const { countryName } = require('./text');
@@ -18,6 +18,9 @@ const { validateAssets, writeEvent } = require('./pipeline');
 const { writePackage } = require('./publish');
 const { canTransition } = require('./states');
 const { transition } = require('./repository');
+const { loadSettings, saveSettings } = require('./settings');
+const { ensureCatalog, testFeed } = require('./feeds');
+const { dayKey } = require('./text');
 
 const PUBLIC = path.join(__dirname, 'public');
 const upload = multer({ dest: os.tmpdir(), limits: { fileSize: config().maxZipMb * 1024 * 1024, files: 1 } });
@@ -41,6 +44,10 @@ function present(event, extras = {}) {
         scoreBreakdown: event.scoreBreakdown || {},
         scoreNotes: event.scoreNotes || {},
         veracityNote: event.veracityNote || '',
+        selectionBand: event.selectionBand || '',
+        priority: event.priority || '',
+        kind: event.kind || 'acontecimiento',
+        parentEventId: event.parentEventId || null,
         selectionReason: event.selectionReason || '',
         context: event.context || {},
         article: event.article || null,
@@ -81,7 +88,8 @@ function requireAdmin(req, res, next) {
 }
 
 const VISTAS = {
-    detectadas: ['DETECTED', 'PENDING_SELECTION'],
+    detectadas: ['DETECTED'],
+    pendientes: ['PENDING_SELECTION'],
     seleccionadas: ['SELECTED', 'ARTICLE_EXTRACTING', 'ARTICLE_READY'],
     grok: ['PENDING_GROK', 'GROK_WORKING'],
     material: ['MATERIAL_UPLOADING', 'MATERIAL_UPLOADED', 'ASSET_VALIDATION'],
@@ -288,18 +296,50 @@ function router() {
     }));
 
     app.get('/api/admin/tablero', requireAdmin, asyncRoute(async (req, res) => {
+        await ensureCatalog();
         const counts = await countsByState();
+        const settings = await loadSettings();
         const today = new Date();
         today.setUTCHours(0, 0, 0, 0);
         const publishedToday = await Event.countDocuments({ state: { $in: ['PUBLISHED', 'TTS_READY'] }, updatedAt: { $gte: today } });
         const last = await Run.findOne({ kind: 'radar' }).sort({ createdAt: -1 }).lean();
+        const feeds = await Feed.find().select('active country lastError consecutiveFailures circuitOpenUntil').lean();
+        const now = new Date();
+        const activas = feeds.filter((item) => item.active);
+        const conError = activas.filter((item) => item.consecutiveFailures > 0 || (item.circuitOpenUntil && item.circuitOpenUntil > now));
+        const paises = new Set(activas.map((item) => item.country).filter(Boolean));
         res.json({
             counts,
             labels: STATE_LABELS,
             publishedToday,
             files: await Asset.countDocuments({ superseded: false, linkOnly: false }),
-            lastRadar: last ? { finishedAt: last.finishedAt, mentions: last.mentions, clusters: last.clusters, selected: last.selected, avisos: last.avisos, capabilities: last.capabilities } : null,
-            config: publicConfig()
+            resumen: {
+                fuentes: feeds.length,
+                fuentesActivas: activas.length,
+                fuentesConError: conError.length,
+                paises: paises.size,
+                menciones: last ? last.mentions : 0,
+                agrupados: last ? last.clusters : 0,
+                pendientesPuntuacion: counts.PENDING_SELECTION || 0,
+                seleccionados: (counts.SELECTED || 0) + (counts.ARTICLE_EXTRACTING || 0) + (counts.ARTICLE_READY || 0),
+                enviadosGrok: (counts.PENDING_GROK || 0) + (counts.GROK_WORKING || 0),
+                materiales: (counts.MATERIAL_UPLOADED || 0) + (counts.ASSET_VALIDATION || 0) + (counts.READY_FOR_WRITING || 0),
+                redactadas: (counts.WRITING || 0) + (counts.EDITORIAL_VALIDATION || 0) + (counts.READY_TO_PUBLISH || 0) + (counts.PUBLISHED || 0) + (counts.TTS_READY || 0),
+                publicadas: (counts.PUBLISHED || 0) + (counts.TTS_READY || 0)
+            },
+            bands: last && last.bands ? last.bands : {},
+            lastRadar: last ? {
+                finishedAt: last.finishedAt,
+                mentions: last.mentions,
+                clusters: last.clusters,
+                selected: last.selected,
+                avisos: last.avisos,
+                capabilities: last.capabilities,
+                bands: last.bands || {},
+                byCountry: last.byCountry || [],
+                bySource: last.bySource || []
+            } : null,
+            config: publicConfig(settings)
         });
     }));
 
@@ -319,6 +359,7 @@ function router() {
         if (VISTAS[vista]) filter.state = { $in: VISTAS[vista] };
         else if (req.query.estado) filter.state = String(req.query.estado);
         if (req.query.pais) filter.country = String(req.query.pais);
+        if (req.query.banda) filter.selectionBand = String(req.query.banda);
         const events = await Event.find(filter).sort({ score: -1, updatedAt: -1 }).limit(80);
         res.json({ noticias: events.map((event) => present(event)) });
     }));
@@ -336,6 +377,80 @@ function router() {
         const result = await runAction(event, req.body || {});
         const fresh = await Event.findById(event._id);
         res.json({ noticia: present(fresh), resultado: result && result.state ? result.state : fresh.state });
+    }));
+
+    app.get('/api/admin/configuracion', requireAdmin, asyncRoute(async (req, res) => {
+        res.json({ config: publicConfig(await loadSettings()) });
+    }));
+
+    app.put('/api/admin/configuracion', requireAdmin, asyncRoute(async (req, res) => {
+        const saved = await saveSettings(req.body || {});
+        res.json({ config: publicConfig(saved) });
+    }));
+
+    app.get('/api/admin/fuentes', requireAdmin, asyncRoute(async (req, res) => {
+        await ensureCatalog();
+        const feeds = await Feed.find().sort({ country: 1, name: 1 }).lean();
+        res.json({
+            fuentes: feeds.map(publicFeed),
+            resumen: feedSummary(feeds)
+        });
+    }));
+
+    app.post('/api/admin/fuentes', requireAdmin, asyncRoute(async (req, res) => {
+        const body = req.body || {};
+        const name = String(body.name || '').trim();
+        const url = String(body.url || '').trim();
+        if (!name) throw new HttpError(400, 'La fuente necesita un nombre.', 'FUENTE');
+        const method = ['rss', 'gdelt', 'trends', 'json', 'unavailable'].includes(body.method) ? body.method : 'rss';
+        if (method !== 'unavailable' && !url) throw new HttpError(400, 'La fuente necesita una URL.', 'FUENTE');
+        const key = `manual-${Date.now().toString(36)}`;
+        const feed = await Feed.create({
+            key,
+            name,
+            country: String(body.country || '').trim().toLowerCase(),
+            language: String(body.language || 'es').trim().toLowerCase(),
+            url,
+            mediaType: String(body.mediaType || 'diario'),
+            categories: Array.isArray(body.categories) ? body.categories.map(String) : ['general'],
+            priority: Number(body.priority) || 2,
+            method,
+            active: body.active !== false,
+            intervalMs: Math.max(60000, Number(body.intervalMs) || 30 * 60 * 1000),
+            timeoutMs: Math.max(3000, Number(body.timeoutMs) || 12000),
+            note: String(body.note || '')
+        });
+        res.status(201).json({ fuente: publicFeed(feed) });
+    }));
+
+    app.patch('/api/admin/fuentes/:id', requireAdmin, asyncRoute(async (req, res) => {
+        const feed = await Feed.findById(req.params.id);
+        if (!feed) throw new HttpError(404, 'No está esa fuente.', 'FUENTE');
+        const body = req.body || {};
+        ['name', 'country', 'language', 'url', 'mediaType', 'method', 'note'].forEach((field) => {
+            if (body[field] != null) feed[field] = String(body[field]).trim();
+        });
+        if (body.priority != null) feed.priority = Number(body.priority) || feed.priority;
+        if (body.intervalMs != null) feed.intervalMs = Math.max(60000, Number(body.intervalMs) || feed.intervalMs);
+        if (body.timeoutMs != null) feed.timeoutMs = Math.max(3000, Number(body.timeoutMs) || feed.timeoutMs);
+        if (body.active != null) feed.active = Boolean(body.active);
+        if (body.categories) feed.categories = Array.isArray(body.categories) ? body.categories.map(String) : feed.categories;
+        if (body.active === true) {
+            feed.circuitOpenUntil = null;
+            feed.consecutiveFailures = 0;
+        }
+        await feed.save();
+        res.json({ fuente: publicFeed(feed) });
+    }));
+
+    app.post('/api/admin/fuentes/:id/probar', requireAdmin, asyncRoute(async (req, res) => {
+        const result = await testFeed(req.params.id);
+        if (!result) throw new HttpError(404, 'No está esa fuente.', 'FUENTE');
+        res.json({
+            fuente: publicFeed(result.feed),
+            menciones: result.mentions.length,
+            error: result.error ? result.error.message : ''
+        });
     }));
 
     app.get('/api/admin/errores', requireAdmin, asyncRoute(async (req, res) => {
@@ -412,13 +527,60 @@ function publicAsset(asset) {
     };
 }
 
-function publicConfig() {
+function publicFeed(feed) {
+    return {
+        id: feed._id,
+        key: feed.key,
+        name: feed.name,
+        country: feed.country,
+        countryName: countryName(feed.country),
+        language: feed.language,
+        url: feed.url,
+        mediaType: feed.mediaType,
+        categories: feed.categories || [],
+        priority: feed.priority,
+        method: feed.method,
+        active: feed.active,
+        intervalMs: feed.intervalMs,
+        timeoutMs: feed.timeoutMs,
+        system: Boolean(feed.system),
+        note: feed.note || '',
+        lastQueryAt: feed.lastQueryAt,
+        lastSuccessAt: feed.lastSuccessAt,
+        lastStatus: feed.lastStatus || '',
+        lastError: feed.lastError || '',
+        lastCount: feed.lastCount || 0,
+        consecutiveFailures: feed.consecutiveFailures || 0,
+        circuitOpenUntil: feed.circuitOpenUntil,
+        recentErrors: feed.recentErrors || []
+    };
+}
+
+function feedSummary(feeds) {
+    const now = new Date();
+    const activas = feeds.filter((item) => item.active);
+    return {
+        fuentes: feeds.length,
+        activas: activas.length,
+        inactivas: feeds.length - activas.length,
+        conError: activas.filter((item) => item.consecutiveFailures > 0 || (item.circuitOpenUntil && new Date(item.circuitOpenUntil) > now)).length,
+        paises: new Set(activas.map((item) => item.country).filter(Boolean)).size
+    };
+}
+
+function publicConfig(settings) {
     const limits = config();
+    const editorial = settings || {};
     return {
         pipeline: limits.mode,
         legadoActivo: limits.legacy,
-        objetivoDiario: limits.dailyTarget,
-        puntajeMinimo: limits.minScore,
+        objetivoDiario: editorial.dailyTarget || limits.dailyTarget,
+        puntajeMinimo: editorial.autoSelectMin || limits.autoSelectMin,
+        puntajeAutomatico: editorial.autoSelectMin || limits.autoSelectMin,
+        puntajeEvaluacion: editorial.reviewMin != null ? editorial.reviewMin : limits.reviewMin,
+        puntajeMuyAlto: editorial.veryHighMin || limits.veryHighMin,
+        concurrencia: editorial.fetchConcurrency || limits.fetchConcurrency,
+        timeoutMs: editorial.sourceTimeoutMs || limits.sourceTimeoutMs,
         fotosMinimas: limits.minImages,
         videosMinimos: limits.minVideos,
         r2: configured(),
@@ -457,6 +619,17 @@ async function runAction(event, body) {
         event.claimedBy = '';
         event.claimedAt = null;
         await event.save();
+        return event;
+    }
+    if (action === 'seleccionar') {
+        if (event.state === 'DETECTED') await transition(event, 'PENDING_SELECTION', 'admin', reason || 'Pasa a evaluación.');
+        if (event.state !== 'PENDING_SELECTION') throw new HttpError(409, 'Solo se selecciona una noticia que sigue en evaluación.', 'ESTADO');
+        event.selectedDay = dayKey(new Date());
+        event.selectionBand = 'manual';
+        event.priority = 'manual';
+        event.selectionReason = reason || 'Selección editorial manual.';
+        await event.save();
+        await transition(event, 'SELECTED', 'admin', event.selectionReason);
         return event;
     }
     if (action === 'enviar_a_grok') {

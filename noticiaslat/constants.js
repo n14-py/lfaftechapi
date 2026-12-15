@@ -61,7 +61,10 @@ const COUNTRIES = [
     { id: 'py', nombre: 'Paraguay' },
     { id: 'sv', nombre: 'El Salvador' },
     { id: 'uy', nombre: 'Uruguay' },
-    { id: 've', nombre: 'Venezuela' }
+    { id: 've', nombre: 'Venezuela' },
+    { id: 'us', nombre: 'Estados Unidos' },
+    { id: 'es', nombre: 'España' },
+    { id: 'pr', nombre: 'Puerto Rico' }
 ];
 
 const CATEGORIES = [

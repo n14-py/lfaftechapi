@@ -53,6 +53,7 @@ header.top span { color: var(--muted); }
     border-radius: 14px;
 }
 .stat { padding: 0.75rem 0.9rem; }
+button.stat { text-align: left; background: var(--card); color: var(--ink); border: 1px solid var(--line); border-radius: 14px; }
 .stat b { display: block; font-size: 1.4rem; }
 .stat small, .muted { color: var(--muted); }
 .item { padding: 0.8rem; margin-bottom: 0.55rem; cursor: pointer; }
@@ -70,7 +71,7 @@ header.top span { color: var(--muted); }
 .card h2 { margin: 0 0 0.4rem; font-size: 1.35rem; }
 .row { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; }
 label { display: block; margin: 0.7rem 0 0.25rem; color: var(--muted); }
-input[type="password"], input[type="file"], select {
+input[type="password"], input[type="text"], input[type="number"], input[type="url"], textarea, select {
     width: 100%;
     padding: 0.65rem 0.7rem;
     border-radius: 10px;

@@ -9,6 +9,7 @@ const Ad = require('../models/ad'); // IMPORTAMOS EL MODELO DE ANUNCIOS
 // Importamos el cliente Gemini Rotativo adaptado para Shorts
 const { generateShortArticleContent, generateShortVideoScenesJSON, generateSummaryWithGemini } = require('../utils/geminiClient');
 const { isOnceNews } = require('../utils/onceFilter');
+const { legacyEditorialEnabled } = require('../noticiaslat/mode');
 // ============================================================================
 // ⚙️ 1. CONFIGURACIÓN DE LA FLOTA DE BOTS (VIDEO WORKERS PARA SHORTS)
 // ============================================================================
@@ -441,6 +442,10 @@ async function _triggerAudioBot(article) {
 // ============================================================================
 
 exports.startShortsWorker = async () => {
+    if (!legacyEditorialEnabled()) {
+        console.log('[Shorts Worker] No arranca: el flujo editorial viejo está apagado.');
+        return;
+    }
     if (isShortsWorkerRunning) return;
     
     console.log(`[Shorts Worker] 📱🟢 INICIANDO WORKER MAESTRO EXCLUSIVO DE SHORTS...`);
@@ -590,6 +595,12 @@ async function _runShortsWorker() {
 // ============================================================================
 
 exports.syncShortsAPIs = async (req, res) => {
+    if (!legacyEditorialEnabled()) {
+        return res.status(409).json({
+            error: 'El recolector de Shorts está apagado. Noticias.lat 2.0 no genera guiones al juntar noticias.',
+            pipeline: 'v2'
+        });
+    }
     runShortsAPIFetch();
     res.json({ message: "Búsqueda de noticias para Shorts disparada en segundo plano." });
 };
@@ -601,6 +612,12 @@ exports.retryShortsVideos = async (req, res) => {
 };
 
 exports.createManualShortArticle = async (req, res) => {
+    if (!legacyEditorialEnabled()) {
+        return res.status(409).json({
+            error: 'La generación de guiones de Shorts está apagada en Noticias.lat 2.0.',
+            pipeline: 'v2'
+        });
+    }
     if (isShortsQuotaExhausted) {
         return res.status(503).json({ error: "🛑 SISTEMA EN PAUSA: La cuota de YouTube Shorts se ha agotado." });
     }
