@@ -14,7 +14,7 @@ Producción editorial nueva dentro de LFAFTechAPI. El recolector que redactaba y
 
 ## Qué reemplaza al flujo viejo
 
-Con `NOTICIAS_LAT_PIPELINE=v2` (el valor por defecto) `startNewsWorker` ya no llama a GNews/NewsData para redactar y guardar artículos. Sigue limpiando videos trabados y repartiendo la cola `pending`.
+Con `NOTICIAS_LAT_PIPELINE=v2` (el valor por defecto) `startNewsWorker` ya no llama a GNews/NewsData para redactar y guardar artículos. El worker de Shorts tampoco arranca: no genera guiones ni resúmenes al recolectar. Sigue limpiando videos trabados y repartiendo la cola `pending` de notas que ya existían. La redacción nueva solo corre después de que Grok entregó materiales.
 
 `NOTICIAS_LAT_PIPELINE=legacy` devuelve ese recolector sin tocar el código. `POST /api/sync-news` dispara el radar en v2 y el recolector viejo en legacy.
 
@@ -30,13 +30,11 @@ Un artículo de 2.0 se publica con `videoProcessingStatus: tts_ready`. El despac
 
 ## Radar
 
-Agrupa menciones del mismo acontecimiento (ciudad y tema, o suficiente solapamiento del título) en una ventana de 72 horas. No hay cupo por país. Elige hasta `NL2_DAILY_TARGET` (20) acontecimientos con puntaje mayor o igual a `NL2_MIN_SCORE` (45). El desglose se guarda. Si hay mucha señal social y pocos medios, queda una advertencia: la popularidad no confirma el hecho.
+Agrupa menciones del mismo acontecimiento antes de puntuar. No hay cupo por país y no se rellena el objetivo diario si no hay hechos que lleguen al umbral. Por defecto se seleccionan solos los de 70 o más, hasta `NL2_DAILY_TARGET` (20). De 55 a 69 quedan en evaluación, visibles en el panel, y no entran a Grok hasta que alguien los seleccione. Por debajo de 55 no se seleccionan solos. Un hecho grave (sismo, evacuación, emergencia) puede subir de banda aunque no sea viral. La repetición del mismo medio no suma como si fueran medios distintos. Si ya se publicó y aparece un medio nuevo, se abre una actualización vinculada en vez de otra noticia igual.
 
-Fuentes sin clave, usadas en cada ciclo:
+Las fuentes viven en `nl2_feeds`. El catálogo inicial se carga una vez y después se edita en `/noticiaslat/admin`, sección Fuentes. Cada medio tiene país, idioma, URL, tipo, prioridad, método, intervalo, última consulta y errores. Una fuente en pausa (circuito abierto) no se vuelve a consultar hasta que vence la espera. El radar no espera a GDELT para seguir con el resto: hay un tope de consultas simultáneas (`NL2_FETCH_CONCURRENCY`, 4) y un timeout por fuente.
 
-- GDELT DOC 2.0.
-- RSS de medios (BBC Mundo, Infobae, La Nación, Clarín, ABC Color, Última Hora, El País América, CNN en Español, El Tiempo, La Tercera, El Observador, Emol). Si un feed falla, el ciclo sigue y el error queda en el radar.
-- Google Trends RSS, de a seis países por ciclo.
+El catálogo inicial cubre medios de América Latina, Estados Unidos, España y Puerto Rico, más GDELT y Google Trends. Las que no tienen un RSS confirmado entran inactivas, con el método `unavailable` o una nota para probarlas. Si un feed falla, el ciclo sigue y el error queda en la ficha de esa fuente.
 
 Fuentes opcionales. Si no hay clave, el factor correspondiente queda en cero y el panel lo dice:
 
@@ -48,7 +46,7 @@ Fuentes opcionales. Si no hay clave, el factor correspondiente queda en cero y e
 
 ## Extracción
 
-La fuente principal es el artículo con imagen, resumen y medio. Se baja el HTML, se quitan publicidad, menús, notas relacionadas y texto repetido, y se conserva el cuerpo. Si el cuerpo queda por debajo de 400 caracteres, la noticia pasa a `REVIEW_REQUIRED` con esa limitación. No se completa con texto inventado.
+Solo después de la selección. El radar no redacta, no publica y no arma el JSON de video. La fuente principal es el artículo con imagen, resumen y medio. Se baja el HTML, se quitan publicidad, menús, notas relacionadas y texto repetido, y se conserva el cuerpo. Si el cuerpo queda por debajo de 400 caracteres, la noticia pasa a `REVIEW_REQUIRED` con esa limitación. No se completa con texto inventado. Si el cuerpo sirve, el estado pasa a `PENDING_GROK`.
 
 La imagen principal se copia a R2 (`noticias-lat/{año}/{código}/original/portada.*`) cuando `NL2_STORE_SOURCE_IMAGES` no está en `0` y el tipo es una imagen reutilizable como archivo. El derecho queda `pending_verification`. Si no se puede copiar, se guarda la URL original y la limitación.
 
@@ -145,13 +143,19 @@ Esta etapa no modifica TTS-FMPEG 2.0 ni le envía el paquete.
 | `NL2_GROK_TOKEN` | Panel y API de investigación |
 | `NL2_ADMIN_TOKEN` | Panel de administración. Si falta, se usa `ADMIN_API_KEY` |
 | `NL2_SESSION_SECRET` | Firma de la cookie. Si falta, usa la clave de admin o el token de Grok |
-| `NL2_DAILY_TARGET` | 20 |
-| `NL2_MIN_SCORE` | 45 |
+| `NL2_DAILY_TARGET` | 20. No se rellena si no hay puntaje suficiente |
+| `NL2_AUTO_SELECT_MIN` | 70. De ahí para arriba entra solo a la cola de Grok |
+| `NL2_REVIEW_MIN` | 55. Entre este valor y el automático queda en evaluación |
+| `NL2_VERY_HIGH_MIN` | 85. Prioridad muy alta |
+| `NL2_FETCH_CONCURRENCY` | 4 consultas de fuentes a la vez |
+| `NL2_SOURCE_TIMEOUT_MS` | 12000. GDELT usa el timeout de su ficha |
+| `NL2_CIRCUIT_FAILURES` | 3. Un 404 abre el circuito al segundo fallo |
+| `NL2_MIN_SCORE` | Ya no decide la selección. Los umbrales de arriba lo reemplazan |
 | `NL2_MIN_IMAGES` / `NL2_MIN_VIDEOS` | 3 y 3 |
 | `NL2_MIN_DESCRIPTION` | 80 |
 | `NL2_MAX_ZIP_MB` | 1536 |
 | `NL2_MAX_IMAGE_MB` / `NL2_MAX_VIDEO_MB` | 20 y 512 |
-| `NL2_RADAR_MS` / `NL2_PIPELINE_MS` | 30 min y 60 s |
+| `NL2_RADAR_MS` / `NL2_PIPELINE_MS` | 5 min y 60 s. Cada fuente tiene además su propio intervalo |
 | `NL2_AUTO_EDITORIAL` | `1` redacta al validar el material |
 | `NL2_REQUIRE_R2` | `1` |
 | `NL2_STORE_SOURCE_IMAGES` | `1` |
@@ -164,6 +168,6 @@ Las claves de Gemini, GNews, NewsData y R2 son las que el proceso ya usa.
 
 ## Colecciones nuevas
 
-`nl2_events`, `nl2_sources`, `nl2_assets`, `nl2_uploads`, `nl2_runs`, `nl2_errors`, `nl2_packages`, `nl2_counters`.
+`nl2_events`, `nl2_sources`, `nl2_assets`, `nl2_uploads`, `nl2_runs`, `nl2_errors`, `nl2_packages`, `nl2_counters`, `nl2_feeds`, `nl2_settings`.
 
 No hay una migración que borre o reescriba colecciones viejas. `storage/nl2/` está en `.gitignore`.

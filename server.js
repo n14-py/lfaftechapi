@@ -18,6 +18,7 @@ const syncController = require('./controllers/syncController');
 const syncShortsController = require('./controllers/syncShortsController');
 const pushScheduler = require('./utils/pushScheduler'); // <-- NUESTRO NUEVO RELOJ
 const liveController = require('./controllers/liveController');
+const { legacyEditorialEnabled } = require('./noticiaslat/mode');
 
 
 const app = express();
@@ -100,8 +101,12 @@ mongoose.connect(process.env.MONGODB_URI)
       // 3. Si no hay, ir a buscarlas (Fetch bajo demanda).
       // 4. Gestionar los 3 bots de video.
       syncController.startNewsWorker();
-     
-      syncShortsController.startShortsWorker();
+
+      if (legacyEditorialEnabled()) {
+          syncShortsController.startShortsWorker();
+      } else {
+          console.log('[Shorts Worker] Pausado. Noticias.lat 2.0 no genera guiones ni resúmenes al recolectar. El radar solo detecta y selecciona. NOTICIAS_LAT_PIPELINE=legacy reactiva el flujo anterior.');
+      }
       pushScheduler.iniciarMotorPush();
       liveController.startDispatcher();
       console.log("🤖 Worker Maestro iniciado (Modo: Bajo Demanda + Anti-Zombies)");

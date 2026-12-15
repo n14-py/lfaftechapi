@@ -844,6 +844,12 @@ exports.retryVideos = async (req, res) => {
 };
 
 exports.createManualArticle = async (req, res) => {
+    if (!legacyEditorialEnabled()) {
+        return res.status(409).json({
+            error: 'La generación automática de guiones está apagada. En Noticias.lat 2.0 la redacción empieza después de que Grok entrega los materiales.',
+            pipeline: 'v2'
+        });
+    }
     // También bloqueamos la creación manual si no hay cuota
     if (isQuotaExhausted) {
         return res.status(503).json({ error: "🛑 SISTEMA EN PAUSA: La cuota de YouTube se ha agotado." });

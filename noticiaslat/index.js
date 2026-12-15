@@ -15,7 +15,9 @@ function boot() {
     const start = () => {
         const { cycle } = require('./radar');
         const { tick } = require('./pipeline');
+        const { ensureCatalog } = require('./feeds');
         const limits = config();
+        ensureCatalog().catch((error) => console.error('[Noticias.lat 2] Fuentes:', error.message));
         const radarTimer = setInterval(() => {
             cycle().catch((error) => console.error('[LATAM RADAR]', error.message));
         }, limits.radarMs);

@@ -126,11 +126,11 @@ function planUpdates(existing, clusters) {
     });
 }
 
-function fingerprintOf(cluster) {
+function fingerprintOf(cluster, salt = '') {
     const crypto = require('crypto');
     const words = [...cluster.tokens].sort().slice(0, 8).join('-');
     const day = cluster.publishedAt ? cluster.publishedAt.toISOString().slice(0, 10) : 'sin-fecha';
-    return crypto.createHash('sha256').update(`${cluster.country || 'latam'}|${day}|${words}`).digest('hex').slice(0, 24);
+    return crypto.createHash('sha256').update(`${cluster.country || 'latam'}|${day}|${words}|${salt}`).digest('hex').slice(0, 24);
 }
 
 module.exports = {

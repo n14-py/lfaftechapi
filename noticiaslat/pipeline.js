@@ -38,6 +38,19 @@ async function validateAssets(event) {
 }
 
 async function writeEvent(event) {
+    const assets = await Asset.find({
+        eventId: event._id,
+        superseded: false,
+        linkOnly: false,
+        type: { $in: ['image', 'video'] }
+    });
+    if (!assets.length) {
+        await recordError(event, event.state, { message: 'No se redacta sin los materiales de Grok.', code: 'SIN_MATERIAL' });
+        if (canTransition(event.state, 'REVIEW_REQUIRED')) {
+            await transition(event, 'REVIEW_REQUIRED', 'sistema', 'No se redacta sin los materiales de Grok.');
+        }
+        return event;
+    }
     if (event.state === 'READY_FOR_WRITING' || event.state === 'REVIEW_REQUIRED' || event.state === 'TTS_READY' || event.state === 'PUBLISHED') {
         if (event.state !== 'READY_FOR_WRITING') {
             await transition(event, 'READY_FOR_WRITING', 'sistema', 'Se reabre la redacción.');
@@ -45,11 +58,11 @@ async function writeEvent(event) {
         await transition(event, 'WRITING', 'sistema', 'La redacción de Noticias.lat está escribiendo.');
     }
     if (event.state !== 'WRITING') await transition(event, 'WRITING', 'sistema', 'Redacción.');
-    const assets = await Asset.find({ eventId: event._id, superseded: false }).lean();
+    const material = await Asset.find({ eventId: event._id, superseded: false }).lean();
     const sources = await Source.find({ eventId: event._id, kind: 'article' }).lean();
     event.sourceLines = sources.map((item) => `${item.outlet || 'Medio'} — ${item.title} — ${item.url}`);
     try {
-        const editorial = await redact(event, assets);
+        const editorial = await redact(event, material);
         event.editorial = editorial;
         await event.save();
         await transition(event, 'EDITORIAL_VALIDATION', 'sistema', 'Texto recibido.');

@@ -19,6 +19,7 @@ const express = require('express');
 
 const { clusterMentions } = require('../noticiaslat/cluster');
 const { scoreEvent } = require('../noticiaslat/score');
+const { decideCircuit } = require('../noticiaslat/feeds');
 const { canTransition } = require('../noticiaslat/states');
 const { extractArticle } = require('../noticiaslat/html');
 const { validateMetadata, normalizeZipPath } = require('../noticiaslat/metadata');
@@ -86,9 +87,42 @@ function testDomain() {
     const scored = scoreEvent({ mentions: flood.mentions, now: new Date(), configured: { trends: true, youtube: false, x: false, tiktok: false } });
     const sum = Object.values(scored.breakdown).reduce((total, value) => total + value, 0);
     assert.strictEqual(sum, scored.total);
-    assert.ok(scored.total >= 45, `puntaje ${scored.total} ${JSON.stringify(scored.breakdown)}`);
+    assert.ok(scored.total >= 70, `puntaje ${scored.total} ${JSON.stringify(scored.breakdown)}`);
+    assert.strictEqual(scored.band, 'auto');
     assert.ok(scored.notes.difusionRedes.includes('no están configurados'));
     assert.strictEqual(scored.breakdown.tendenciaBusqueda > 0, true);
+    const messiOnly = scoreEvent({
+        mentions: floodMentions().filter((item) => /Messi/.test(item.title)),
+        now: new Date(),
+        configured: { trends: true }
+    });
+    assert.ok(messiOnly.total < 55, `Messi no debía acercarse al umbral: ${messiOnly.total}`);
+    assert.strictEqual(messiOnly.band, 'bajo');
+    const quake = scoreEvent({
+        mentions: [{
+            kind: 'article', platform: 'rss', country: 'cl',
+            title: 'Terremoto de magnitud 7 se siente en el norte de Chile',
+            url: 'https://www.emol.com/terremoto',
+            outlet: 'Emol',
+            publishedAt: new Date(),
+            summary: 'Un sismo fuerte se sintió en varias ciudades del norte de Chile durante la madrugada y las autoridades comenzaron a revisar daños.'
+        }],
+        now: new Date(),
+        configured: {}
+    });
+    assert.ok(quake.total >= 55 && quake.total < 70, `el sismo de una sola fuente debía quedar en evaluación: ${quake.total}`);
+    assert.strictEqual(quake.band, 'evaluacion');
+    const repeated = scoreEvent({
+        mentions: [
+            { kind: 'article', title: 'Una portada repetida en el mismo medio sobre la lluvia', url: 'https://www.infobae.com/a', outlet: 'Infobae', country: 'ar', publishedAt: new Date(), summary: 'La misma nota del mismo medio repetida en otra sección no debe sumar como otro medio.' },
+            { kind: 'article', title: 'Una portada repetida en el mismo medio sobre la lluvia', url: 'https://www.infobae.com/b', outlet: 'infobae.com', country: 'ar', publishedAt: new Date(), summary: 'Otra URL del mismo medio sigue siendo una sola fuente periodística y no multiplica el puntaje.' }
+        ],
+        now: new Date(),
+        configured: {}
+    });
+    assert.ok(repeated.notes.fuentesPeriodisticas.startsWith('1 medio'), repeated.notes.fuentesPeriodisticas);
+    assert.strictEqual(decideCircuit(1, 404, { circuitFailures: 3, circuitCooldownMs: 1000 }), 0);
+    assert.ok(decideCircuit(2, 404, { circuitFailures: 3, circuitCooldownMs: 1000 }) >= 1000);
 
     assert.strictEqual(canTransition('PENDING_GROK', 'GROK_WORKING'), true);
     assert.strictEqual(canTransition('PUBLISHED', 'GROK_WORKING'), false);
@@ -149,6 +183,8 @@ function testDomain() {
     const server = fs.readFileSync(path.join(__dirname, '..', 'server.js'), 'utf8');
     assert.ok(server.includes("app.use('/noticiaslat', noticiaslat.router)"));
     assert.ok(server.includes("app.use('/api', apiRoutes)"));
+    assert.ok(server.includes('legacyEditorialEnabled()'));
+    assert.ok(server.includes('syncShortsController.startShortsWorker()'));
     const sync = fs.readFileSync(path.join(__dirname, '..', 'controllers', 'syncController.js'), 'utf8');
     assert.ok(sync.includes('legacyEditorialEnabled()'));
     assert.ok(sync.includes('_startLongVideoDispatcher()'));
@@ -249,16 +285,22 @@ async function testHttp() {
         <p class="related">Leé también otra nota recomendada que no pertenece al cuerpo y tiene que salir del texto limpio de la extracción.</p>
         </article></body></html>`);
     const narracion = sentenceBank();
-    setCompletarForTests(async () => JSON.stringify({
-        titulo: 'El agua frena el tránsito en varias avenidas de Asunción',
-        cuerpo: narracion,
-        narracion
-    }));
+    let editorialCalls = 0;
+    setCompletarForTests(async () => {
+        editorialCalls += 1;
+        return JSON.stringify({
+            titulo: 'El agua frena el tránsito en varias avenidas de Asunción',
+            cuerpo: narracion,
+            narracion
+        });
+    });
     setSummaryForTests(async () => 'Las lluvias dejaron agua acumulada en avenidas de Asunción.');
 
     const ingested = await applyMentions(floodMentions(), { configured: { trends: true } });
     assert.strictEqual(ingested.selected, 1, JSON.stringify(ingested));
     await tick();
+    assert.strictEqual(editorialCalls, 0);
+    assert.strictEqual(await Article.countDocuments(), 0);
     const ready = await Event.findOne({ state: 'PENDING_GROK' });
     assert.ok(ready, 'la inundación no quedó pendiente para Grok');
     assert.ok(ready.article.content.length >= 400);
@@ -330,6 +372,7 @@ async function testHttp() {
     assert.strictEqual(uploaded.data.materiales, 2);
 
     await tick();
+    assert.strictEqual(editorialCalls, 1);
     const finished = await Event.findById(id);
     assert.strictEqual(finished.state, 'TTS_READY', `${finished.state} ${(finished.fallos || []).map((item) => item.message).join(' | ')}`);
     const article = await Article.findById(finished.articleId);
